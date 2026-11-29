@@ -1,0 +1,67 @@
+[package]
+name = "citrate-pqc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96.0"
+license = "Apache-2.0"
+description = "Citrate post-quantum cryptography: X-Wing KEM (ML-KEM-768 + X25519) per the federation crypto profile"
+repository = "https://github.com/CitrateNetwork/citrate-pqc"
+publish = false
+# Vendored test vectors are not part of the library.
+exclude = ["vectors/**"]
+
+[features]
+default = []
+# Derandomized and component-level functions (ML-KEM-768 internal functions,
+# raw X25519, X-Wing EncapsulateDerand). They exist only for known-answer tests
+# and for the read-only legacy readers. Never enable this feature in a consumer:
+# reusing encapsulation randomness breaks confidentiality.
+hazmat = []
+
+[dependencies]
+# ML-KEM-768 (FIPS 203). libcrux: formally verified portable implementation,
+# the crate family the OpenMLS libcrux provider links for MLS 0x004D (WP09).
+# `mlkem768` only: no `rand` (we pass our own randomness), no SIMD backends.
+# 0.0.10, not the 0.0.8 in older federation locks: 0.0.8 pulls libcrux-sha3
+# 0.0.8 (RUSTSEC-2026-0207, -0208) and libcrux-secrets 0.0.5 (RUSTSEC-2026-0212).
+libcrux-ml-kem = { version = "=0.0.10", default-features = false, features = ["mlkem768"] }
+# SHAKE-256 seed expansion and the SHA3-256 X-Wing combiner. Already in the
+# graph through libcrux-ml-kem (same exact version).
+libcrux-sha3 = { version = "=0.0.10" }
+# X25519 (RFC 7748). `static_secrets` for the seed-derived key; `zeroize` wipes
+# StaticSecret and SharedSecret on drop.
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets", "zeroize", "precomputed-tables"] }
+# Floor only (not used directly): keeps every resolver at or above 5.1.0,
+# the release that fixes RUSTSEC-2026-0620 (AVX-512 backend arithmetic) and
+# is past RUSTSEC-2024-0344.
+curve25519-dalek = { version = "5.1.0", default-features = false }
+rand_core = { version = "0.6.4", default-features = false }
+subtle = { version = "2.6.1", default-features = false }
+zeroize = { version = "1.8.1", default-features = false, features = ["zeroize_derive"] }
+
+[dev-dependencies]
+# Self dev-dependency: the integration tests drive the known-answer vectors
+# through the `hazmat` functions; consumers never see the feature.
+citrate-pqc = { path = ".", features = ["hazmat"] }
+hex = "0.4.3"
+proptest = "=1.5.0"
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# SHAKE-128 streams for the C2SP/CCTV accumulated ML-KEM vectors.
+sha3 = "0.10.8"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+# Dependencies (ML-KEM, SHA-3, X25519, proptest) build optimized even in test
+# builds: the 10 000-case accumulated and property tests run in seconds instead
+# of minutes. The crate's own code stays at the default test profile.
+[profile.dev.package."*"]
+opt-level = 3

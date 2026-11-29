@@ -1,0 +1,119 @@
+//! Component and derandomized functions, behind the `hazmat` feature.
+//!
+//! These exist for known-answer testing (NIST ACVP, C2SP/CCTV, Wycheproof, the
+//! X-Wing draft vectors) and for the read-only legacy readers. They are not an
+//! application API:
+//!
+//! - [`xwing_encapsulate_derand`] and [`mlkem768::encaps_internal`] take the
+//!   encapsulation randomness as an argument. Reusing it reveals the shared
+//!   secret to anyone who saw both ciphertexts.
+//! - [`x25519`] returns the raw RFC 7748 output, including the all-zero output
+//!   for low-order points.
+//!
+//! A consumer crate never enables `hazmat`. A CI tripwire that fails any
+//! consumer graph enabling it is planned for the assurance ratchet (L9-WP19);
+//! until it lands, reviewers check consumer Cargo.toml edits by hand.
+
+use libcrux_ml_kem::mlkem768 as mlkem768_raw;
+use libcrux_ml_kem::mlkem768::{MlKem768Ciphertext, MlKem768PrivateKey, MlKem768PublicKey};
+use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
+use zeroize::Zeroizing;
+
+use crate::kem::{self, HybridPublicKey, KemCiphertext, MlKemSecret, SharedSecret};
+use crate::PqcError;
+
+/// X-Wing `EncapsulateDerand(pk, eseed)`, `eseed = m (32) || ek_X (32)`.
+pub fn xwing_encapsulate_derand(
+    pk: &HybridPublicKey,
+    eseed: &[u8; 64],
+) -> Result<(KemCiphertext, SharedSecret), PqcError> {
+    kem::encapsulate_derand(pk, eseed)
+}
+
+/// Raw X25519 (RFC 7748 section 5): `k` is clamped, the top bit of `u` is masked.
+pub fn x25519(k: &[u8; 32], u: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    let sk = StaticSecret::from(*k);
+    let ss = sk.diffie_hellman(&XPublicKey::from(*u));
+    Zeroizing::new(*ss.as_bytes())
+}
+
+/// ML-KEM-768 component functions (FIPS 203 internal functions and key checks).
+pub mod mlkem768 {
+    use super::*;
+
+    /// Encapsulation key length (1184).
+    pub const EK_LEN: usize = 1184;
+    /// Decapsulation key length (2400).
+    pub const DK_LEN: usize = 2400;
+    /// Ciphertext length (1088).
+    pub const CT_LEN: usize = 1088;
+
+    /// `ML-KEM.KeyGen_internal(d, z)` (FIPS 203 Algorithm 16): returns `(ek, dk)`.
+    pub fn keygen_internal(d: &[u8; 32], z: &[u8; 32]) -> ([u8; EK_LEN], Zeroizing<[u8; DK_LEN]>) {
+        let mut dz = Zeroizing::new([0u8; 64]);
+        {
+            let (a, b) = dz.split_at_mut(32);
+            a.copy_from_slice(d);
+            b.copy_from_slice(z);
+        }
+        let (sk, pk) = super::mlkem768_raw::generate_key_pair(*dz).into_parts();
+        let secret = MlKemSecret(sk);
+        let mut dk = Zeroizing::new([0u8; DK_LEN]);
+        dk.copy_from_slice(secret.0.as_slice());
+        (*pk.as_slice(), dk)
+    }
+
+    /// `ML-KEM.Encaps_internal(ek, m)` (FIPS 203 Algorithm 17) after the 7.2
+    /// encapsulation key check: returns `(c, K)`.
+    pub fn encaps_internal(
+        ek: &[u8],
+        m: &[u8; 32],
+    ) -> Result<([u8; CT_LEN], Zeroizing<[u8; 32]>), PqcError> {
+        let ek: [u8; EK_LEN] = ek.try_into().map_err(|_| PqcError::InvalidLength)?;
+        let ek = MlKem768PublicKey::from(ek);
+        if !super::mlkem768_raw::validate_public_key(&ek) {
+            return Err(PqcError::Policy(
+                "ML-KEM-768 encapsulation key fails the FIPS 203 7.2 modulus check",
+            ));
+        }
+        let (c, k) = super::mlkem768_raw::encapsulate(&ek, *m);
+        Ok((*c.as_slice(), Zeroizing::new(k)))
+    }
+
+    /// `ML-KEM.Decaps_internal(dk, c)` (FIPS 203 Algorithm 18), with implicit
+    /// rejection. Lengths are checked; the 7.3 hash check is
+    /// [`check_decapsulation_key`].
+    pub fn decaps(dk: &[u8], c: &[u8]) -> Result<Zeroizing<[u8; 32]>, PqcError> {
+        if dk.len() != DK_LEN || c.len() != CT_LEN {
+            return Err(PqcError::InvalidLength);
+        }
+        let mut dk_arr = Zeroizing::new([0u8; DK_LEN]);
+        dk_arr.copy_from_slice(dk);
+        let secret = MlKemSecret(MlKem768PrivateKey::from(&*dk_arr));
+        let c: [u8; CT_LEN] = c.try_into().map_err(|_| PqcError::InvalidLength)?;
+        let k = super::mlkem768_raw::decapsulate(&secret.0, &MlKem768Ciphertext::from(c));
+        Ok(Zeroizing::new(k))
+    }
+
+    /// FIPS 203 7.2 encapsulation key check (length and modulus).
+    pub fn check_encapsulation_key(ek: &[u8]) -> bool {
+        match <[u8; EK_LEN]>::try_from(ek) {
+            Ok(arr) => super::mlkem768_raw::validate_public_key(&MlKem768PublicKey::from(arr)),
+            Err(_) => false,
+        }
+    }
+
+    /// FIPS 203 7.3 decapsulation key check (length and the H(ek) hash check).
+    pub fn check_decapsulation_key(dk: &[u8]) -> bool {
+        if dk.len() != DK_LEN {
+            return false;
+        }
+        let mut dk_arr = Zeroizing::new([0u8; DK_LEN]);
+        dk_arr.copy_from_slice(dk);
+        let secret = MlKemSecret(MlKem768PrivateKey::from(&*dk_arr));
+        // libcrux 0.0.10 exports `validate_private_key_only` only from its
+        // backend submodules; the top-level check takes a ciphertext only for
+        // its size type, so a default one is passed.
+        super::mlkem768_raw::validate_private_key(&secret.0, &MlKem768Ciphertext::default())
+    }
+}

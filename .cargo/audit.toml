@@ -1,0 +1,13 @@
+# cargo-audit policy for citrate-pqc. Every ignore names its reason and an
+# expiry. deny.toml has no ignores: cargo-deny's graph is limited to shipping
+# targets, so the crate below (cfg(hax) only) never reaches it.
+[advisories]
+ignore = [
+    # proc-macro-error2 unmaintained. Reached only through
+    # `[target."cfg(hax)".dependencies]` of hax-lib-macros (libcrux's proof
+    # tooling); the `hax` cfg is set only by the hax verification toolchain, so
+    # the crate is never compiled into this library or its tests. It sits in
+    # Cargo.lock because the lockfile records every target. Re-check at each
+    # libcrux bump; expires 2027-03-31.
+    "RUSTSEC-2026-0173",
+]
