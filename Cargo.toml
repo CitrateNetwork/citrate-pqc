@@ -19,7 +19,11 @@ default = []
 hazmat = []
 # Key generation and signing for release tooling (WP18). The shipped app only
 # verifies; never enable this in an app or service build.
-sign = []
+# Dual signatures (WP06): the `sig` module and its backends. Off by default, so
+# a consumer that only seals (kem, envelope, sym, channel) does not link the
+# signature crates.
+sig = ["dep:libcrux-ml-dsa", "dep:slh-dsa", "dep:ed25519-dalek"]
+sign = ["sig"]
 # The async PQ inner channel adapter (`channel::client`, `server`, `PqStream`)
 # over futures-io, for libp2p and other async links.
 async = ["dep:futures-io", "dep:futures-util"]
@@ -61,17 +65,14 @@ futures-util = { version = "0.3.31", default-features = false, features = ["io",
 # Signatures (WP06). ML-DSA-65: libcrux (same family as ML-KEM, formally
 # verified), portable only (no simd features: the 2026 AVX2 verify advisories
 # were in the vector backend), exact pin, >= 0.0.9 for RUSTSEC-2026-0076/0077/
-# 0125/0126. SLH-DSA: RustCrypto 0.1.0 (FIPS 205, the only stable release).
+# 0125/0126. SLH-DSA: RustCrypto 0.2.0-rc.5 (FIPS 205), on signature 3, so it
+# coexists with consumers on signature 2 (k256 0.13, jsonwebtoken); 0.1.0 needed a
+# signature 2.3 pre-release that no such consumer can unify with.
 # Ed25519: ed25519-dalek 3 on curve25519-dalek 5.1 (RUSTSEC-2026-0620 fixed),
 # strict verification.
-libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
-slh-dsa = { version = "=0.1.0", default-features = false, features = ["alloc"] }
-ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize", "fast"] }
-# Pin only: slh-dsa 0.1.0 asks for `signature ^2.3.0-pre.4`, which also matches
-# later pre-releases that changed the rand_core traits and do not compile with
-# it. This keeps every resolver (ours and consumers') on the one it was built
-# against.
-signature = { version = "=2.3.0-pre.4", default-features = false }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"], optional = true }
+slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"], optional = true }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize", "fast"], optional = true }
 zeroize = { version = "1.8.1", default-features = false, features = ["zeroize_derive", "alloc"] }
 
 [dev-dependencies]

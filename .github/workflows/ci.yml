@@ -53,6 +53,8 @@ jobs:
         run: cargo test --locked --all-features
       - name: Library builds without the hazmat feature
         run: cargo build --locked --lib
+      - name: Library builds with only the signature feature
+        run: cargo build --locked --lib --features sig
       - name: Vendored vectors match vectors/SOURCES.md
         run: scripts/check-vectors.sh
 

@@ -193,16 +193,19 @@ pub fn cps1_seal_with_rng(
 }
 
 /// ML-DSA-65 verify (FIPS 204, pure, caller-chosen context), for the KATs.
+#[cfg(feature = "sig")]
 pub fn mldsa65_verify(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     crate::sig::mldsa65_verify(pk, msg, ctx, sig)
 }
 
 /// SLH-DSA-SHA2-128s verify (FIPS 205, pure, caller-chosen context), for the KATs.
+#[cfg(feature = "sig")]
 pub fn slhdsa_sha2_128s_verify(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     crate::sig::slhdsa_sha2_128s_verify(pk, msg, ctx, sig)
 }
 
 /// Ed25519 strict verify over the raw message (no dual-signature prefix), for the KATs.
+#[cfg(feature = "sig")]
 pub fn ed25519_verify_strict(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     crate::sig::ed25519_verify_strict(pk, msg, sig)
 }
