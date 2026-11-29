@@ -113,3 +113,35 @@ The AAD length is encoded before the AAD, so AAD boundaries cannot shift.
 
 `InvalidLength`, `UnsupportedVersion(byte)` (0x00 when the 4-byte identifier
 is wrong; version 0x00 is never assigned, so the value is unambiguous), `Authentication`, `Policy`, `Rng`. Errors carry no secret material.
+
+## Dual signatures (`sig`, L9-WP06)
+
+A `DualSignature` is an Ed25519 signature and one PQ signature over the same
+message. Algorithm codes (frozen): `0x01` ML-DSA-65 (FIPS 204), `0x02`
+SLH-DSA-SHA2-128s (FIPS 205). Both PQ algorithms are used in pure mode through
+the external interface, with context `ctx = "citrate-pqc/dual-sig/v1"`.
+
+| Half | Signs | Size |
+|---|---|---|
+| PQ | `msg`, with `ctx` | ML-DSA-65 3309 bytes (pk 1952); SLH-DSA-SHA2-128s 7856 bytes (pk 32) |
+| Ed25519 | `"citrate-pqc/dual-sig/v1" || 0x00 || alg || msg` | 64 bytes (pk 32), strict verification |
+
+The Ed25519 half signs the algorithm byte, so a signature cannot be relabelled
+to another PQ algorithm, and the context keeps both halves apart from any other
+use of the same keys. There is no wire encoding for the pair in this crate: each
+consumer (updater feed, component catalog, store catalog, capsules; WP18) stores
+the three fields in its own format.
+
+Policies (`verify_dual`), with no "either" mode:
+
+- `RequireBoth`: needs a pinned PQ key of the signature's algorithm; the Ed25519
+  half must verify (`Authentication` otherwise) and the PQ half must be present
+  and verify (`Policy("pq signature required")` otherwise).
+- `ClassicalOnly`: Ed25519 only, the PQ field is ignored. Refused (`Policy`) when
+  a PQ key is pinned, so a verifier that has a pin cannot be downgraded.
+
+Signing and key generation are behind the `sign` feature (release tooling). A PQ
+signing key is kept as its seed (ML-DSA-65: the 32-byte key-generation seed;
+SLH-DSA-SHA2-128s: `sk_seed || sk_prf || pk_seed`) and expanded per signature.
+ML-DSA signing is hedged (32 fresh random bytes per signature); SLH-DSA signing
+uses 16 fresh random bytes as `opt_rand`.
