@@ -38,6 +38,12 @@ use crate::kem::{
 };
 use crate::PqcError;
 
+#[cfg(feature = "async")]
+#[path = "channel_async.rs"]
+mod stream;
+#[cfg(feature = "async")]
+pub use stream::{client, server, PqStream};
+
 /// The libp2p protocol id (frozen).
 pub const PROTOCOL: &str = "/citrate/pq-inner/1.0.0";
 /// Length of the frame header (the big-endian length of ciphertext + tag).
@@ -50,8 +56,8 @@ pub const REKEY_INTERVAL: u64 = 1 << 20;
 const MAGIC: [u8; 4] = *b"CPQ1";
 const MSG1: u8 = 0x01;
 const MSG2: u8 = 0x02;
-const MSG1_LEN: usize = 5 + PUBLIC_KEY_LEN;
-const MSG2_LEN: usize = 5 + CIPHERTEXT_LEN;
+pub(crate) const MSG1_LEN: usize = 5 + PUBLIC_KEY_LEN;
+pub(crate) const MSG2_LEN: usize = 5 + CIPHERTEXT_LEN;
 const LABEL: &[u8] = b"citrate pq-inner v1";
 const DIR_TO_LISTENER: u8 = 0x01;
 const DIR_TO_DIALER: u8 = 0x02;
