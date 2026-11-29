@@ -1,5 +1,6 @@
 # cargo-audit policy for citrate-pqc. Every ignore names its reason and an
-# expiry; deny.toml carries the same list for cargo-deny.
+# expiry. deny.toml has no ignores: cargo-deny's graph is limited to shipping
+# targets, so the crate below (cfg(hax) only) never reaches it.
 [advisories]
 ignore = [
     # proc-macro-error2 unmaintained. Reached only through

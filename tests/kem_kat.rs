@@ -276,7 +276,11 @@ fn mlkem768_accumulated_10k() {
 #[test]
 fn mlkem768_cctv_strcmp() {
     let recs = kv_records(&read_vector("cctv/strcmp-ML-KEM-768.txt"));
-    assert!(!recs.is_empty());
+    assert_eq!(
+        recs.len(),
+        1,
+        "the CCTV ML-KEM-768 strcmp file has one record"
+    );
     for r in &recs {
         let k = mlkem768::decaps(&unhex(field(r, "dk")), &unhex(field(r, "c"))).unwrap();
         assert_eq!(k.as_slice(), unhex(field(r, "K")).as_slice());

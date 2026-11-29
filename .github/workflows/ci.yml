@@ -67,7 +67,7 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.20.2
       - name: cargo deny check
         run: cargo deny --locked check
 
@@ -82,6 +82,6 @@ jobs:
       - name: Install cargo-audit
         uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2
         with:
-          tool: cargo-audit
-      - name: cargo audit (no ignores)
+          tool: cargo-audit@0.23.0
+      - name: cargo audit (ignores only in .cargo/audit.toml, each with reason and expiry)
         run: cargo audit --deny warnings

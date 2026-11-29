@@ -10,8 +10,9 @@
 //! - [`x25519`] returns the raw RFC 7748 output, including the all-zero output
 //!   for low-order points.
 //!
-//! A consumer crate never enables `hazmat`; the federation crypto inventory
-//! (L9-WP01) flags any dependency edge that turns it on.
+//! A consumer crate never enables `hazmat`. A CI tripwire that fails any
+//! consumer graph enabling it is planned for the assurance ratchet (L9-WP19);
+//! until it lands, reviewers check consumer Cargo.toml edits by hand.
 
 use libcrux_ml_kem::mlkem768 as mlkem768_raw;
 use libcrux_ml_kem::mlkem768::{MlKem768Ciphertext, MlKem768PrivateKey, MlKem768PublicKey};
@@ -110,7 +111,9 @@ pub mod mlkem768 {
         let mut dk_arr = Zeroizing::new([0u8; DK_LEN]);
         dk_arr.copy_from_slice(dk);
         let secret = MlKemSecret(MlKem768PrivateKey::from(&*dk_arr));
-        // libcrux's top-level check takes a ciphertext only for its size type.
+        // libcrux 0.0.10 exports `validate_private_key_only` only from its
+        // backend submodules; the top-level check takes a ciphertext only for
+        // its size type, so a default one is passed.
         super::mlkem768_raw::validate_private_key(&secret.0, &MlKem768Ciphertext::default())
     }
 }

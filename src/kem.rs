@@ -49,7 +49,6 @@ pub const CIPHERTEXT_LEN: usize = 1120;
 pub const SHARED_SECRET_LEN: usize = 32;
 
 pub(crate) const MLKEM_EK_LEN: usize = 1184;
-pub(crate) const MLKEM_DK_LEN: usize = 2400;
 pub(crate) const MLKEM_CT_LEN: usize = 1088;
 const X25519_LEN: usize = 32;
 const ESEED_LEN: usize = 64;
@@ -134,7 +133,8 @@ impl TryFrom<&[u8]> for HybridPublicKey {
 const EK_CHECK: &str = "ML-KEM-768 encapsulation key fails the FIPS 203 7.2 modulus check";
 
 /// An X-Wing secret key: the 32-byte seed. Wiped on drop; `Debug` is redacted.
-#[derive(Zeroize, ZeroizeOnDrop)]
+/// There is deliberately no public `zeroize()`: a wiped key would still be a
+/// usable (all-zero, publicly known) key, so the wipe happens only on drop.
 pub struct HybridSecretKey {
     seed: [u8; SECRET_KEY_LEN],
 }
@@ -153,6 +153,7 @@ impl HybridSecretKey {
 
     /// The seed bytes, for sealing the key into a key store. Handle the result
     /// as secret: never log it, and keep any copy in a zeroizing container.
+    #[must_use]
     pub fn as_seed_bytes(&self) -> &[u8; SECRET_KEY_LEN] {
         &self.seed
     }
@@ -162,6 +163,14 @@ impl HybridSecretKey {
         expand(&self.seed).public_key()
     }
 }
+
+impl Drop for HybridSecretKey {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for HybridSecretKey {}
 
 impl fmt::Debug for HybridSecretKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -261,7 +270,9 @@ pub fn try_generate(
 }
 
 /// Derives the key pair for a 32-byte seed (X-Wing `GenerateKeyPairDerand`).
-/// The seed is the secret key; keep it secret and uniformly random.
+/// The seed IS the secret key: it must come from a CSPRNG (or from a key store
+/// that got it from one). A low-entropy or derived-from-a-password seed gives
+/// a guessable key; use [`generate`] or [`try_generate`] for new keys.
 pub fn from_seed(seed: &[u8; SECRET_KEY_LEN]) -> (HybridSecretKey, HybridPublicKey) {
     let pk = expand(seed).public_key();
     (HybridSecretKey { seed: *seed }, pk)
@@ -306,17 +317,12 @@ pub(crate) fn encapsulate_derand(
     }
     let pk_x = pk.x25519_part();
 
+    // Copy the two secret halves straight into zeroizing buffers (no
+    // intermediate arrays; `split_array` is for public data only).
     let mut m = Zeroizing::new([0u8; 32]);
     let mut ek_x_bytes = Zeroizing::new([0u8; X25519_LEN]);
-    {
-        let (a, b) = split_array::<ESEED_LEN, 32, X25519_LEN>(eseed);
-        let mut a = Zeroizing::new(a);
-        let mut b = Zeroizing::new(b);
-        m.copy_from_slice(a.as_ref());
-        ek_x_bytes.copy_from_slice(b.as_ref());
-        a.zeroize();
-        b.zeroize();
-    }
+    m.copy_from_slice(&eseed[..32]);
+    ek_x_bytes.copy_from_slice(&eseed[32..]);
     let ek_x = StaticSecret::from(*ek_x_bytes);
     let ct_x = XPublicKey::from(&ek_x);
     let ss_x = ek_x.diffie_hellman(&XPublicKey::from(pk_x));
@@ -334,15 +340,21 @@ pub(crate) fn encapsulate_derand(
 }
 
 /// ML-KEM-768 secret key, wiped on drop. libcrux's key type does not zeroize
-/// itself, so the drop takes the value out (leaving zeros in place) and wipes
-/// the moved bytes.
+/// itself, so the drop wipes its bytes in place (through libcrux's
+/// `IndexMut<RangeFrom<usize>>`, with `zeroize`'s volatile writes) and never
+/// moves or copies the key.
 pub(crate) struct MlKemSecret(pub(crate) MlKem768PrivateKey);
+
+impl MlKemSecret {
+    /// Wipes the key bytes in place.
+    pub(crate) fn wipe(&mut self) {
+        self.0[0..].zeroize();
+    }
+}
 
 impl Drop for MlKemSecret {
     fn drop(&mut self) {
-        let taken = core::mem::take(&mut self.0);
-        let mut bytes: [u8; MLKEM_DK_LEN] = taken.into();
-        bytes.zeroize();
+        self.wipe();
     }
 }
 
@@ -412,7 +424,8 @@ fn combiner(
 }
 
 /// Splits a fixed array into two fixed arrays. `A + B == N` is checked at
-/// compile time, so the split cannot panic.
+/// compile time, so the split cannot panic. Public data only: the returned
+/// copies are not wiped.
 pub(crate) fn split_array<const N: usize, const A: usize, const B: usize>(
     src: &[u8; N],
 ) -> ([u8; A], [u8; B]) {
@@ -423,4 +436,18 @@ pub(crate) fn split_array<const N: usize, const A: usize, const B: usize>(
     a.copy_from_slice(x);
     b.copy_from_slice(y);
     (a, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mlkem_secret_wipe_clears_the_key_in_place() {
+        let ex = expand(&[0x42u8; SECRET_KEY_LEN]);
+        let mut sk = ex.sk_m;
+        assert!(sk.0.as_slice().iter().any(|b| *b != 0));
+        sk.wipe();
+        assert!(sk.0.as_slice().iter().all(|b| *b == 0));
+    }
 }

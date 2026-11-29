@@ -114,6 +114,7 @@ name = "citrate-pqc"
 version = "0.1.0"
 dependencies = [
  "citrate-pqc",
+ "curve25519-dalek",
  "hex",
  "libcrux-ml-kem",
  "libcrux-sha3",

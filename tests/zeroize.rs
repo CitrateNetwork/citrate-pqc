@@ -12,14 +12,13 @@ fn secret_types_zeroize_on_drop() {
     // Compile-time: the drop glue of each secret type wipes its bytes.
     assert_zeroize_on_drop::<HybridSecretKey>();
     assert_zeroize_on_drop::<SharedSecret>();
-    assert_zeroize::<HybridSecretKey>();
     assert_zeroize::<SharedSecret>();
 
     // Run-time: the wipe the drop glue calls really clears the bytes.
-    let (mut sk, pk) = kem::from_seed(&[0xA5u8; 32]);
-    assert_ne!(sk.as_seed_bytes(), &[0u8; 32]);
-    sk.zeroize();
-    assert_eq!(sk.as_seed_bytes(), &[0u8; 32]);
+    // HybridSecretKey has no public zeroize() (a wiped key would still work);
+    // its seed is wiped by its Drop impl. The ML-KEM key wipe has a unit test
+    // in src/kem.rs.
+    let (_sk, pk) = kem::from_seed(&[0xA5u8; 32]);
 
     let (_, mut ss) = citrate_pqc::hazmat::xwing_encapsulate_derand(&pk, &[0x5Au8; 64]).unwrap();
     assert_ne!(ss.as_bytes(), &[0u8; 32]);
