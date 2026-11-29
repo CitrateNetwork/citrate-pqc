@@ -22,7 +22,7 @@
 //! Full specification: `docs/FORMATS.md`.
 
 use rand_core::{CryptoRngCore, OsRng};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::aead::{self, KEY_LEN, NONCE_LEN, TAG_LEN};
 use crate::kem::{self, HybridPublicKey, HybridSecretKey, KemCiphertext, CIPHERTEXT_LEN};
@@ -108,7 +108,14 @@ pub fn seal_with_rng(
     out.extend_from_slice(&wrap_dek(pk, &header, &full_aad, &dek, d, rng)?);
     out.extend_from_slice(&nonce);
     out.extend_from_slice(pt);
-    let tag = aead::seal_in_place(&dek, &nonce, &full_aad, &mut out[PAYLOAD_OFFSET..])?;
+    let tag = match aead::seal_in_place(&dek, &nonce, &full_aad, &mut out[PAYLOAD_OFFSET..]) {
+        Ok(tag) => tag,
+        Err(e) => {
+            // Still plaintext: wipe before the buffer is freed.
+            out.zeroize();
+            return Err(e);
+        }
+    };
     out.extend_from_slice(&tag);
     Ok(out)
 }

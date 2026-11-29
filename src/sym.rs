@@ -97,7 +97,14 @@ pub fn seal_value_with_rng(
     out.extend_from_slice(&salt);
     out.extend_from_slice(&nonce);
     out.extend_from_slice(pt);
-    let tag = aead::seal_in_place(&vk, &nonce, &gcm_aad(aad), &mut out[CT_OFFSET..])?;
+    let tag = match aead::seal_in_place(&vk, &nonce, &gcm_aad(aad), &mut out[CT_OFFSET..]) {
+        Ok(tag) => tag,
+        Err(e) => {
+            // Still plaintext: wipe before the buffer is freed.
+            out.zeroize();
+            return Err(e);
+        }
+    };
     out.extend_from_slice(&tag);
     Ok(out)
 }
