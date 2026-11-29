@@ -42,9 +42,9 @@ curve25519-dalek = { version = "5.1.0", default-features = false }
 rand_core = { version = "0.6.4", default-features = false, features = ["getrandom"] }
 # AES-256-GCM (SP 800-38D) for CPE-1 and CPS-1. `aes`, `ghash` and `polyval`
 # are named directly only to turn on their `zeroize` features: AES round keys
-# and the GHASH/POLYVAL key and state are wiped on drop (aes-gcm's own
-# `zeroize` feature only wipes its temporary copy of the hash key). The polyval
-# aarch64 `pmull` backend has no wipe upstream (WP20 register).
+# and the GHASH/POLYVAL key and state are wiped on drop where the upstream
+# backend supports it (aes-gcm's own `zeroize` feature only wipes its temporary
+# copy of the hash key).
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"] }
 aes = { version = "0.8.4", default-features = false, features = ["zeroize"] }
 ghash = { version = "0.5.1", default-features = false, features = ["zeroize"] }

@@ -28,6 +28,11 @@
 //! intermediate secret (expanded seed, ML-KEM secret key, ML-KEM and X25519
 //! shared secrets, encapsulation randomness, combiner input) is held in a
 //! zeroizing container and wiped before the function returns.
+//!
+//! Scope of the wipe: this crate wipes the buffers it owns. When a value is
+//! handed to an upstream library (libcrux, x25519-dalek), that library receives
+//! it by copy where its API takes arrays by value, and any copy or internal
+//! state held inside the library is outside this crate's control.
 
 use core::fmt;
 
@@ -424,8 +429,8 @@ fn combiner(
 }
 
 /// Splits a fixed array into two fixed arrays. `A + B == N` is checked at
-/// compile time, so the split cannot panic. Public data only: the returned
-/// copies are not wiped.
+/// compile time, so the split cannot panic. For public data only: it returns
+/// plain arrays, which are not zeroized.
 pub(crate) fn split_array<const N: usize, const A: usize, const B: usize>(
     src: &[u8; N],
 ) -> ([u8; A], [u8; B]) {
