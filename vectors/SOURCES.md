@@ -20,8 +20,15 @@ table in the same commit.
 | `acvp/keyGen-ML-KEM-768.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-KEM-keyGen-FIPS203/internalProjection.json` | `d7a62a2c3476957f56dd8d24f9004ea6776ccfe995ffe71a65bb9506dc9c7b1b` | `499ab7dd2d7db96af7a8584d13714d983db3a1037a15542085442623f781ebd0` (subset) |
 | `acvp/encapDecap-ML-KEM-768.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-KEM-encapDecap-FIPS203/internalProjection.json` | `a556952ce869bb89c3a3196a701dad89647c193a34c86eafb61a9d710d5b810f` | `507183d87e1fef5bb1694822b923c92eaffd4b18d98e9ecff65fd0c8ae174434` (subset) |
 | `wycheproof/x25519_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/x25519_test.json` | `35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d` | same (verbatim) |
+| `wycheproof/aes_gcm_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/aes_gcm_test.json` | `985e5ecc172e181eaf49e89508b9470dcf478002eb7e8559c707eb42dc97dfe7` | same (verbatim) |
+| `wycheproof/hkdf_sha256_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/hkdf_sha256_test.json` | `bb2b462a38b251cb52a2aede706d6d4b62b26864f4e80c95497507ddb07c5f1e` | same (verbatim) |
 | `cctv/strcmp-ML-KEM-768.txt` | https://github.com/C2SP/CCTV | `b88c4b206254ac543df240097e0f1fcc6a664821` | `ML-KEM/strcmp/ML-KEM-768.txt` | `2b09aa46d8b1c7b9a549a25f009cbd3937b98df177e868d3eb6395930079e4fa` | same (verbatim) |
 | `cctv/modulus-ML-KEM-768.txt` | https://github.com/C2SP/CCTV | `b88c4b206254ac543df240097e0f1fcc6a664821` | `ML-KEM/modulus/ML-KEM-768.txt.gz` | `22308df988866e2731c9b79bfa0ce754ea962a77b198436d56bde6481a526af7` (gzip) | `1070efdae5c268a57935a33097316990831e7d4bb45d59abf0bfe4812535839a` (`gzip -dc`) |
+
+The HKDF-SHA-256 file carries the three RFC 5869 SHA-256 test cases (tcId 1-3,
+comment "RFC 5869"), so RFC 5869 is covered from the Wycheproof copy. Of the
+AES-GCM file, only the groups CPE-1 and CPS-1 use (256-bit key, 96-bit nonce,
+128-bit tag) are run; the file itself is verbatim.
 
 The accumulated ML-KEM-768 check (10 000 cases) needs no file: inputs come from a
 SHAKE-128 stream over the empty string, outputs are absorbed into a second
