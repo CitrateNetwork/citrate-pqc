@@ -44,7 +44,10 @@ fn handshake_and_echo() {
         let pt: Vec<u8> = (0..len).map(|i| i as u8).collect();
         let f = c.seal_frame(&pt).unwrap();
         assert_eq!(f.len(), FRAME_HEADER_LEN + len + 16);
-        assert_eq!(channel::frame_len(f[..FRAME_HEADER_LEN].try_into().unwrap()).unwrap(), len + 16);
+        assert_eq!(
+            channel::frame_len(f[..FRAME_HEADER_LEN].try_into().unwrap()).unwrap(),
+            len + 16
+        );
         assert_eq!(s.open_frame(&f).unwrap().as_slice(), pt.as_slice());
         let back = s.seal_frame(&pt).unwrap();
         assert_eq!(c.open_frame(&back).unwrap().as_slice(), pt.as_slice());
@@ -59,8 +62,14 @@ fn oversized_plaintext_and_frame_lengths_are_refused() {
         Some(PqcError::InvalidLength)
     );
     let too_big = ((MAX_FRAME_PLAINTEXT + 17) as u32).to_be_bytes();
-    assert_eq!(channel::frame_len(&too_big).err(), Some(PqcError::InvalidLength));
-    assert_eq!(channel::frame_len(&15u32.to_be_bytes()).err(), Some(PqcError::InvalidLength));
+    assert_eq!(
+        channel::frame_len(&too_big).err(),
+        Some(PqcError::InvalidLength)
+    );
+    assert_eq!(
+        channel::frame_len(&15u32.to_be_bytes()).err(),
+        Some(PqcError::InvalidLength)
+    );
 }
 
 #[test]
@@ -90,7 +99,10 @@ fn replay_reorder_and_reflection_fail() {
     let g2 = c2.seal_frame(b"two").unwrap();
     assert_eq!(s2.open_frame(&g2).err(), Some(PqcError::Authentication));
     // The receiver is poisoned after a failure: even the right next frame is refused.
-    assert_eq!(s2.open_frame(&g1).err(), Some(PqcError::Policy("channel closed after a failure")));
+    assert_eq!(
+        s2.open_frame(&g1).err(),
+        Some(PqcError::Policy("channel closed after a failure"))
+    );
     // Replay.
     assert_eq!(s.open_frame(&f1).unwrap().as_slice(), b"one");
     assert_eq!(s.open_frame(&f1).err(), Some(PqcError::Authentication));
@@ -104,9 +116,18 @@ fn replay_reorder_and_reflection_fail() {
 #[test]
 fn binding_mismatch_fails() {
     for (cb, sb) in [
-        (binding(b"alice", b"bob", CTX), binding(b"bob", b"alice", b"group:other")),
-        (binding(b"alice", b"bob", CTX), binding(b"bob", b"mallory", CTX)),
-        (binding(b"alice", b"carol", CTX), binding(b"bob", b"alice", CTX)),
+        (
+            binding(b"alice", b"bob", CTX),
+            binding(b"bob", b"alice", b"group:other"),
+        ),
+        (
+            binding(b"alice", b"bob", CTX),
+            binding(b"bob", b"mallory", CTX),
+        ),
+        (
+            binding(b"alice", b"carol", CTX),
+            binding(b"bob", b"alice", CTX),
+        ),
     ] {
         let (hs, msg1) = ClientHandshake::start(&mut OsRng).unwrap();
         let (msg2, mut s) = channel::server_respond(&sb, &msg1, &mut OsRng).unwrap();
@@ -123,9 +144,13 @@ fn ids_are_order_independent_but_not_ambiguous() {
     assert!(s.open_frame(&c.seal_frame(b"ok").unwrap()).is_ok());
     // Length-prefixed ids: ("ab","c") is not ("a","bc").
     let (hs, msg1) = ClientHandshake::start(&mut OsRng).unwrap();
-    let (msg2, mut s) = channel::server_respond(&binding(b"c", b"ab", CTX), &msg1, &mut OsRng).unwrap();
+    let (msg2, mut s) =
+        channel::server_respond(&binding(b"c", b"ab", CTX), &msg1, &mut OsRng).unwrap();
     let mut c = hs.finish(&binding(b"a", b"bc", CTX), &msg2).unwrap();
-    assert_eq!(s.open_frame(&c.seal_frame(b"x").unwrap()).err(), Some(PqcError::Authentication));
+    assert_eq!(
+        s.open_frame(&c.seal_frame(b"x").unwrap()).err(),
+        Some(PqcError::Authentication)
+    );
 }
 
 #[test]
@@ -135,7 +160,10 @@ fn handshake_messages_are_checked() {
     for len in [0usize, 5, msg1.len() - 1, msg1.len() + 1] {
         let mut m = msg1.clone();
         m.resize(len, 0);
-        assert!(channel::server_respond(&sb, &m, &mut OsRng).is_err(), "msg1 len {len}");
+        assert!(
+            channel::server_respond(&sb, &m, &mut OsRng).is_err(),
+            "msg1 len {len}"
+        );
     }
     let mut wrong_type = msg1.clone();
     wrong_type[4] = 0x02;
@@ -155,7 +183,10 @@ fn tampered_handshake_gives_no_working_session() {
     let last = msg2.len() - 1;
     msg2[last] ^= 1; // in the X-Wing ciphertext: implicit rejection, different key
     let mut c = hs.finish(&binding(b"alice", b"bob", CTX), &msg2).unwrap();
-    assert_eq!(s.open_frame(&c.seal_frame(b"x").unwrap()).err(), Some(PqcError::Authentication));
+    assert_eq!(
+        s.open_frame(&c.seal_frame(b"x").unwrap()).err(),
+        Some(PqcError::Authentication)
+    );
 }
 
 #[test]
@@ -172,12 +203,18 @@ fn rekey_boundary() {
     assert_eq!(c.send_epoch(), 1);
     assert_eq!(s.recv_epoch(), 1);
     // The last epoch-0 frame does not open in epoch 1.
-    assert_eq!(s.open_frame(&kept.unwrap()).err(), Some(PqcError::Authentication));
+    assert_eq!(
+        s.open_frame(&kept.unwrap()).err(),
+        Some(PqcError::Authentication)
+    );
 }
 
 #[test]
 fn rng_failure_is_an_error() {
-    assert!(matches!(ClientHandshake::start(&mut FailingRng), Err(PqcError::Rng)));
+    assert!(matches!(
+        ClientHandshake::start(&mut FailingRng),
+        Err(PqcError::Rng)
+    ));
     let (_, msg1) = ClientHandshake::start(&mut OsRng).unwrap();
     assert!(matches!(
         channel::server_respond(&binding(b"bob", b"alice", CTX), &msg1, &mut FailingRng),
@@ -188,7 +225,14 @@ fn rng_failure_is_an_error() {
 #[test]
 fn empty_ids_or_context_are_refused() {
     let (_, msg1) = ClientHandshake::start(&mut OsRng).unwrap();
-    for b in [binding(b"", b"alice", CTX), binding(b"bob", b"", CTX), binding(b"bob", b"alice", b"")] {
-        assert!(matches!(channel::server_respond(&b, &msg1, &mut OsRng), Err(PqcError::Policy(_))));
+    for b in [
+        binding(b"", b"alice", CTX),
+        binding(b"bob", b"", CTX),
+        binding(b"bob", b"alice", b""),
+    ] {
+        assert!(matches!(
+            channel::server_respond(&b, &msg1, &mut OsRng),
+            Err(PqcError::Policy(_))
+        ));
     }
 }
