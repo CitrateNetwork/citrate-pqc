@@ -29,13 +29,25 @@ pub fn duplex() -> (End, End) {
     let a = Arc::new(Mutex::new(Half::default()));
     let b = Arc::new(Mutex::new(Half::default()));
     (
-        End { rx: a.clone(), tx: b.clone(), sent: Arc::default() },
-        End { rx: b, tx: a, sent: Arc::default() },
+        End {
+            rx: a.clone(),
+            tx: b.clone(),
+            sent: Arc::default(),
+        },
+        End {
+            rx: b,
+            tx: a,
+            sent: Arc::default(),
+        },
     )
 }
 
 impl AsyncRead for End {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, out: &mut [u8]) -> Poll<io::Result<usize>> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        out: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
         let mut h = self.rx.lock().unwrap();
         if h.buf.is_empty() {
             if h.closed {
@@ -53,7 +65,11 @@ impl AsyncRead for End {
 }
 
 impl AsyncWrite for End {
-    fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
         // Accept at most 7 bytes per call, so partial writes are exercised.
         let n = data.len().min(7);
         let mut h = self.tx.lock().unwrap();

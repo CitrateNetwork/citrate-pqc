@@ -20,6 +20,9 @@ hazmat = []
 # Key generation and signing for release tooling (WP18). The shipped app only
 # verifies; never enable this in an app or service build.
 sign = []
+# The async PQ inner channel adapter (`channel::client`, `server`, `PqStream`)
+# over futures-io, for libp2p and other async links.
+async = ["dep:futures-io", "dep:futures-util"]
 
 [dependencies]
 # ML-KEM-768 (FIPS 203). libcrux: formally verified portable implementation,
@@ -53,6 +56,8 @@ polyval = { version = "0.6.2", default-features = false, features = ["zeroize"] 
 hkdf = { version = "0.12.4", default-features = false }
 sha2 = { version = "0.10.8", default-features = false }
 subtle = { version = "2.6.1", default-features = false }
+futures-io = { version = "0.3.31", optional = true }
+futures-util = { version = "0.3.31", default-features = false, features = ["io", "std"], optional = true }
 # Signatures (WP06). ML-DSA-65: libcrux (same family as ML-KEM, formally
 # verified), portable only (no simd features: the 2026 AVX2 verify advisories
 # were in the vector backend), exact pin, >= 0.0.9 for RUSTSEC-2026-0076/0077/
@@ -72,7 +77,8 @@ zeroize = { version = "1.8.1", default-features = false, features = ["zeroize_de
 [dev-dependencies]
 # Self dev-dependency: the integration tests drive the known-answer vectors
 # through the `hazmat` functions; consumers never see the feature.
-citrate-pqc = { path = ".", features = ["hazmat", "sign"] }
+citrate-pqc = { path = ".", features = ["hazmat", "sign", "async"] }
+futures = { version = "0.3.31", default-features = false, features = ["std", "executor", "async-await"] }
 hex = "0.4.3"
 proptest = "=1.5.0"
 rand_core = { version = "0.6.4", features = ["getrandom"] }

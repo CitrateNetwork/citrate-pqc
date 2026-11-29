@@ -11,7 +11,11 @@ use futures::io::{AsyncReadExt, AsyncWriteExt};
 const CTX: &[u8] = b"group:0b5e55ed";
 
 fn b(local: &[u8], remote: &[u8]) -> ChannelBinding {
-    ChannelBinding { local_id: local.to_vec(), remote_id: remote.to_vec(), context: CTX }
+    ChannelBinding {
+        local_id: local.to_vec(),
+        remote_id: remote.to_vec(),
+        context: CTX,
+    }
 }
 
 #[test]
@@ -19,10 +23,13 @@ fn handshake_and_echo_over_a_stream() {
     let (a, z) = pipe::duplex();
     let wire = a.sent.clone();
     block_on(async {
-        let (c, s) = futures::join!(channel::client(a, &b(b"alice", b"bob")), channel::server(z, &b(b"bob", b"alice")));
+        let (bc, bs) = (b(b"alice", b"bob"), b(b"bob", b"alice"));
+        let (c, s) = futures::join!(channel::client(a, &bc), channel::server(z, &bs));
         let (mut c, mut s) = (c.unwrap(), s.unwrap());
         // Larger than one frame, so the writer splits and the reader joins.
-        let msg: Vec<u8> = (0..(MAX_FRAME_PLAINTEXT * 2 + 123)).map(|i| (i % 251) as u8).collect();
+        let msg: Vec<u8> = (0..(MAX_FRAME_PLAINTEXT * 2 + 123))
+            .map(|i| (i % 251) as u8)
+            .collect();
         let w = async {
             c.write_all(&msg).await.unwrap();
             c.flush().await.unwrap();
@@ -39,14 +46,18 @@ fn handshake_and_echo_over_a_stream() {
     // The wire never carried the plaintext (any 64-byte window of it).
     let sent = wire.lock().unwrap().clone();
     let probe: Vec<u8> = (0..64).map(|i| (i % 251) as u8).collect();
-    assert!(!sent.windows(64).any(|w| w == probe.as_slice()), "plaintext on the wire");
+    assert!(
+        !sent.windows(64).any(|w| w == probe.as_slice()),
+        "plaintext on the wire"
+    );
 }
 
 #[test]
 fn binding_mismatch_is_an_error_on_first_read() {
     let (a, z) = pipe::duplex();
     block_on(async {
-        let (c, s) = futures::join!(channel::client(a, &b(b"alice", b"bob")), channel::server(z, &b(b"bob", b"mallory")));
+        let (bc, bs) = (b(b"alice", b"bob"), b(b"bob", b"mallory"));
+        let (c, s) = futures::join!(channel::client(a, &bc), channel::server(z, &bs));
         let (mut c, mut s) = (c.unwrap(), s.unwrap());
         c.write_all(b"hello").await.unwrap();
         c.flush().await.unwrap();
@@ -60,7 +71,8 @@ fn binding_mismatch_is_an_error_on_first_read() {
 fn eof_at_a_frame_boundary_is_clean_and_a_truncated_handshake_fails() {
     let (a, z) = pipe::duplex();
     block_on(async {
-        let (c, s) = futures::join!(channel::client(a, &b(b"alice", b"bob")), channel::server(z, &b(b"bob", b"alice")));
+        let (bc, bs) = (b(b"alice", b"bob"), b(b"bob", b"alice"));
+        let (c, s) = futures::join!(channel::client(a, &bc), channel::server(z, &bs));
         let (mut c, mut s) = (c.unwrap(), s.unwrap());
         c.close().await.unwrap();
         let mut got = Vec::new();
