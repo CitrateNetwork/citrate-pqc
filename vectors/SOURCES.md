@@ -19,6 +19,10 @@ table in the same commit.
 | `xwing/test-vectors.json` | https://github.com/dconnolly/draft-connolly-cfrg-xwing-kem | `984c2f7a93b8f8d8f8073ebb53f9f4ce50b5babd` | `spec/test-vectors.json` | `409efe197550b22985b4a0419418a0c5f2c2b193426c55bd998399ec8d3e614d` | same (verbatim) |
 | `acvp/keyGen-ML-KEM-768.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-KEM-keyGen-FIPS203/internalProjection.json` | `d7a62a2c3476957f56dd8d24f9004ea6776ccfe995ffe71a65bb9506dc9c7b1b` | `499ab7dd2d7db96af7a8584d13714d983db3a1037a15542085442623f781ebd0` (subset) |
 | `acvp/encapDecap-ML-KEM-768.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-KEM-encapDecap-FIPS203/internalProjection.json` | `a556952ce869bb89c3a3196a701dad89647c193a34c86eafb61a9d710d5b810f` | `507183d87e1fef5bb1694822b923c92eaffd4b18d98e9ecff65fd0c8ae174434` (subset) |
+| `acvp/sigVer-ML-DSA-65.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json` | `47cdd6314c7f746d02421ffcba89d4dbc7bb875ac49e07a029fdfc26fba55437` | `83b021e7f127236d6eacfd7e77f004d713366954cd10a67caf160c68f7a0c1b5` (subset) |
+| `acvp/sigVer-SLH-DSA-SHA2-128s.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/SLH-DSA-sigVer-FIPS205/internalProjection.json` | `a013fc2104f4ed4799d96d51141f65b965969b2cf10646626a021b6d456ce792` | `c91107e562826149c0822b976c62093cef9966d5598387c5c40313a99c093031` (subset) |
+| `wycheproof/ed25519_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/ed25519_test.json` | `ea80ffebac085e21cb9d3e903e7fa2b448d96702da5b31f061d0b83b430b74b3` | same (verbatim) |
+| `wycheproof/mldsa_65_verify_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/mldsa_65_verify_test.json` | `1ca235f61928421a173a171780beb00264ae9155dc33c52a11e1766cc7979034` | same (verbatim) |
 | `wycheproof/x25519_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/x25519_test.json` | `35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d` | same (verbatim) |
 | `wycheproof/aes_gcm_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/aes_gcm_test.json` | `985e5ecc172e181eaf49e89508b9470dcf478002eb7e8559c707eb42dc97dfe7` | same (verbatim) |
 | `wycheproof/hkdf_sha256_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/hkdf_sha256_test.json` | `bb2b462a38b251cb52a2aede706d6d4b62b26864f4e80c95497507ddb07c5f1e` | same (verbatim) |
@@ -44,6 +48,22 @@ without the domain-separation byte that the final standard appends. Every
 key-generation output differs, so those vectors cannot pass against a FIPS 203
 final implementation (checked: both fail here while NIST ACVP passes). The CCTV
 `strcmp` and `modulus` vectors do not depend on key generation and are vendored.
+
+## Subset command (ACVP sigVer, L9-WP06)
+
+The sigVer files carry every parameter set, interface and pre-hash mode (the
+SLH-DSA file is 30 MB). The vendored files keep only the groups this crate
+verifies, every field otherwise unchanged:
+
+```python
+import json
+v = json.load(open(src))
+v["testGroups"] = [g for g in v["testGroups"] if g["parameterSet"] == ps
+                   and g.get("signatureInterface") == "external" and g.get("preHash") == "pure"]
+json.dump(v, open(dst, "w"), indent=1); open(dst, "a").write("\n")
+```
+
+with `ps` = `ML-DSA-65` and `SLH-DSA-SHA2-128s`.
 
 ## Subset command (ACVP)
 
