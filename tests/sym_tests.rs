@@ -97,7 +97,7 @@ fn symkey_rejects_wrong_lengths_and_redacts_debug() {
 #[test]
 fn cps1_rng_failure_is_an_error() {
     assert_eq!(
-        sym::seal_value_with_rng(&key(5), b"", b"x", &mut FailingRng).err(),
+        citrate_pqc::hazmat::cps1_seal_with_rng(&key(5), b"", b"x", &mut FailingRng).err(),
         Some(PqcError::Rng)
     );
     assert!(matches!(

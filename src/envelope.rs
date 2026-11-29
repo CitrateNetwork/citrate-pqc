@@ -84,8 +84,10 @@ pub fn seal(pk: &HybridPublicKey, d: &Domain, aad: &[u8], pt: &[u8]) -> Result<V
     seal_with_rng(pk, d, aad, pt, &mut OsRng)
 }
 
-/// [`seal`] with a caller-supplied CSPRNG. An RNG failure is [`PqcError::Rng`].
-pub fn seal_with_rng(
+/// [`seal`] with a caller-supplied RNG. Crate-internal: a seeded or repeating
+/// RNG repeats the KEM randomness, DEK and nonces, so it is reachable from
+/// outside only through `hazmat` (tests). An RNG failure is [`PqcError::Rng`].
+pub(crate) fn seal_with_rng(
     pk: &HybridPublicKey,
     d: &Domain,
     aad: &[u8],

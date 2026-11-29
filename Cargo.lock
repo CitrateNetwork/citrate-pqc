@@ -164,10 +164,12 @@ dependencies = [
  "aes-gcm",
  "citrate-pqc",
  "curve25519-dalek",
+ "ghash",
  "hex",
  "hkdf",
  "libcrux-ml-kem",
  "libcrux-sha3",
+ "polyval",
  "proptest",
  "rand_core 0.6.4",
  "serde",
@@ -391,6 +393,7 @@ checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
 dependencies = [
  "opaque-debug",
  "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -700,6 +703,7 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash",
+ "zeroize",
 ]
 
 [[package]]

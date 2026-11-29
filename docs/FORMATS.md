@@ -61,12 +61,29 @@ The magic is written and authenticated (through `H` in both AADs and as the HKDF
 salt); the label separates KEKs. An empty label is refused (`Policy`). Two
 domains must differ in both fields.
 
-Notes:
+Properties and limits of CPE-1 v1 (decided 2026-11-29 for v1: documented, no key
+commitment field; a committing variant would be a new version byte):
+- AES-256-GCM is not key-committing. A party who knows a DEK can build a
+  different DEK and wrap under which the same payload bytes decrypt to other
+  content, and `rewrap` keeps payload bytes identical by design. So equal payload
+  bytes never mean equal content: do not content-address, deduplicate or hash
+  for audit on CPE-1 payload bytes; hash the opened plaintext instead.
+- `rewrap` does not revoke anyone who still holds the old secret key and a copy
+  of the old object; it only stops the old key opening the new object.
+- CPE-1 does not authenticate the sender: anyone with the recipient's public
+  key can seal. Integrity is "unchanged since sealed by someone", not "sealed by
+  X". Pair it with a signature where origin matters.
+- There is no key-id or generation field; stores that rotate keys record the
+  generation themselves (for example in the caller AAD).
 - The DEK is fresh per object, so the random payload nonce never repeats under
   one key in practice. A rewrap reuses the DEK only for the same payload
   ciphertext and never encrypts under it again.
-- X-Wing binds `ct_X` and `pk_X` into `ss`, so the KEK is specific to this
-  ciphertext and recipient.
+- The X-Wing shared secret depends on the full KEM ciphertext and the
+  recipient's key (ML-KEM's K binds the ciphertext and H(ek); the combiner
+  hashes ct_X and pk_X), so the KEK is specific to this ciphertext and recipient.
+- Domain uniqueness is a rule for consumers, not checked by this crate: each
+  consumer keeps its domains in one place (for Core, `pqc_seal.rs`, L9-WP14)
+  with a test that no two share a magic or a label.
 
 ## CPS-1: value under a long-lived symmetric key (`sym`)
 
@@ -88,9 +105,11 @@ Fixed overhead: 65 bytes.
 
 Each value has its own AES key from a fresh 256-bit salt, so the GCM limits
 (nonce uniqueness, invocation count) apply per value, not per long-lived key.
+This assumes a working CSPRNG: CPS-1 is not nonce-misuse resistant. If the RNG
+repeats a salt, the value key and nonce repeat together.
 The AAD length is encoded before the AAD, so AAD boundaries cannot shift.
 
 ## Errors
 
 `InvalidLength`, `UnsupportedVersion(byte)` (0x00 when the 4-byte identifier
-is wrong), `Authentication`, `Policy`, `Rng`. Errors carry no secret material.
+is wrong; version 0x00 is never assigned, so the value is unambiguous), `Authentication`, `Policy`, `Rng`. Errors carry no secret material.

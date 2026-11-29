@@ -16,7 +16,8 @@ pub(crate) const NONCE_LEN: usize = 12;
 pub(crate) const TAG_LEN: usize = 16;
 
 fn cipher(key: &[u8; KEY_LEN]) -> Aes256Gcm {
-    // The `aes` crate's `zeroize` feature wipes the round keys on drop.
+    // The `aes`, `ghash` and `polyval` `zeroize` features wipe the round keys
+    // and the hash key and state on drop.
     Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key))
 }
 

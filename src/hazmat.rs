@@ -128,7 +128,13 @@ pub fn aes256gcm_seal(
     pt: &[u8],
 ) -> Result<Vec<u8>, PqcError> {
     let mut buf = pt.to_vec();
-    let tag = crate::aead::seal_in_place(key, nonce, aad, &mut buf)?;
+    let tag = match crate::aead::seal_in_place(key, nonce, aad, &mut buf) {
+        Ok(tag) => tag,
+        Err(e) => {
+            zeroize::Zeroize::zeroize(&mut buf);
+            return Err(e);
+        }
+    };
     buf.extend_from_slice(&tag);
     Ok(buf)
 }
@@ -161,4 +167,27 @@ pub fn hkdf_sha256(
     len: usize,
 ) -> Result<Zeroizing<Vec<u8>>, PqcError> {
     crate::aead::hkdf(salt, ikm, info, len)
+}
+
+/// CPE-1 seal with a caller-supplied RNG (tests only). A seeded or repeating
+/// RNG repeats the KEM randomness, DEK and nonces.
+pub fn cpe1_seal_with_rng(
+    pk: &crate::kem::HybridPublicKey,
+    d: &crate::envelope::Domain,
+    aad: &[u8],
+    pt: &[u8],
+    rng: &mut impl rand_core::CryptoRngCore,
+) -> Result<Vec<u8>, PqcError> {
+    crate::envelope::seal_with_rng(pk, d, aad, pt, rng)
+}
+
+/// CPS-1 seal with a caller-supplied RNG (tests only). A seeded or repeating
+/// RNG repeats the salt (so the value key) and the nonce.
+pub fn cps1_seal_with_rng(
+    k: &crate::sym::SymKey,
+    aad: &[u8],
+    pt: &[u8],
+    rng: &mut impl rand_core::CryptoRngCore,
+) -> Result<Vec<u8>, PqcError> {
+    crate::sym::seal_value_with_rng(k, aad, pt, rng)
 }

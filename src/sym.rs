@@ -8,9 +8,12 @@
 //! AES-256-GCM AAD = "CPS1" || 0x01 || aad
 //! ```
 //!
-//! Every value gets its own AES key from a fresh 256-bit salt, so a GCM nonce
-//! repeat under one long-lived key is not a practical risk (the stores this
-//! replaces used AES-256-GCM-SIV for that, which is not NIST approved).
+//! Every value gets its own AES key from a fresh 256-bit salt, so random
+//! collisions of nonces under one long-lived key are not a practical risk at
+//! any write volume (the stores this replaces used AES-256-GCM-SIV for that,
+//! which is not NIST approved). This is NOT nonce-misuse resistance: if the RNG
+//! repeats, the salt (so the value key) and the nonce repeat together, which
+//! is worse than a repeated AES-GCM-SIV nonce. It relies on a working CSPRNG.
 //! Full specification: `docs/FORMATS.md`.
 
 use core::fmt;
@@ -78,8 +81,11 @@ pub fn seal_value(k: &SymKey, aad: &[u8], pt: &[u8]) -> Result<Vec<u8>, PqcError
     seal_value_with_rng(k, aad, pt, &mut OsRng)
 }
 
-/// [`seal_value`] with a caller-supplied CSPRNG. An RNG failure is [`PqcError::Rng`].
-pub fn seal_value_with_rng(
+/// [`seal_value`] with a caller-supplied RNG. Crate-internal: a seeded or
+/// repeating RNG repeats the salt (so the value key) and the nonce, so it is
+/// reachable from outside only through `hazmat` (tests). An RNG failure is
+/// [`PqcError::Rng`].
+pub(crate) fn seal_value_with_rng(
     k: &SymKey,
     aad: &[u8],
     pt: &[u8],

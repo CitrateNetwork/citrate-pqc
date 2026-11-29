@@ -244,7 +244,7 @@ fn empty_kdf_label_is_refused() {
 fn rng_failure_is_an_error() {
     let (_, pk) = keys(16);
     assert_eq!(
-        envelope::seal_with_rng(&pk, &GROUPS, b"", b"x", &mut FailingRng).err(),
+        citrate_pqc::hazmat::cpe1_seal_with_rng(&pk, &GROUPS, b"", b"x", &mut FailingRng).err(),
         Some(PqcError::Rng)
     );
 }
