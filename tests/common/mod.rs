@@ -22,6 +22,14 @@ pub fn read_vector(rel: &str) -> String {
     std::fs::read_to_string(vector_path(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"))
 }
 
+/// Contents of a committed golden format fixture under `golden/`.
+pub fn read_golden(rel: &str) -> String {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("golden")
+        .join(rel);
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read golden {rel}: {e}"))
+}
+
 pub fn unhex(s: &str) -> Vec<u8> {
     hex::decode(s.trim()).unwrap_or_else(|e| panic!("bad hex {s:.16}: {e}"))
 }
