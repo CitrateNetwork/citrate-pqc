@@ -38,7 +38,11 @@ fn ts_sealed_cpe1_opens_in_rust() {
     let g: TsCpe1 = serde_json::from_str(&read_golden("cpe1-ts-v1.json")).unwrap();
     assert_eq!(g.format, "CPE-1 v1");
     let (sk, pk) = kem::from_seed(&unhex_n(&g.sk_seed));
-    assert_eq!(pk.as_bytes().as_slice(), unhex(&g.pk).as_slice(), "same X-Wing public key from the seed");
+    assert_eq!(
+        pk.as_bytes().as_slice(),
+        unhex(&g.pk).as_slice(),
+        "same X-Wing public key from the seed"
+    );
     let info: &'static [u8] = Box::leak(unhex(&g.hkdf_info).into_boxed_slice());
     let d = Domain {
         magic: unhex_n(&g.magic),
