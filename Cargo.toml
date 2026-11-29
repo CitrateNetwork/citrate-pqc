@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.96.0"
 license = "Apache-2.0"
-description = "Citrate post-quantum cryptography: X-Wing KEM (ML-KEM-768 + X25519) per the federation crypto profile"
+description = "Citrate post-quantum cryptography: X-Wing KEM, CPE-1 and CPS-1 formats per the federation crypto profile"
 repository = "https://github.com/CitrateNetwork/citrate-pqc"
 publish = false
 # Vendored test vectors are not part of the library.
@@ -35,9 +35,18 @@ x25519-dalek = { version = "3.0.0", default-features = false, features = ["stati
 # the release that fixes RUSTSEC-2026-0620 (AVX-512 backend arithmetic) and
 # is past RUSTSEC-2024-0344.
 curve25519-dalek = { version = "5.1.0", default-features = false }
-rand_core = { version = "0.6.4", default-features = false }
+# OS randomness for seal() (frozen signature has no RNG argument).
+rand_core = { version = "0.6.4", default-features = false, features = ["getrandom"] }
+# AES-256-GCM (SP 800-38D) for CPE-1 and CPS-1. `aes` is named directly only
+# to turn on its `zeroize` feature (round keys wiped on drop); aes-gcm's own
+# `zeroize` feature wipes the GHASH key.
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"] }
+aes = { version = "0.8.4", default-features = false, features = ["zeroize"] }
+# HKDF-SHA-256 (RFC 5869; SP 800-56C Rev. 2 two-step).
+hkdf = { version = "0.12.4", default-features = false }
+sha2 = { version = "0.10.8", default-features = false }
 subtle = { version = "2.6.1", default-features = false }
-zeroize = { version = "1.8.1", default-features = false, features = ["zeroize_derive"] }
+zeroize = { version = "1.8.1", default-features = false, features = ["zeroize_derive", "alloc"] }
 
 [dev-dependencies]
 # Self dev-dependency: the integration tests drive the known-answer vectors

@@ -26,10 +26,12 @@ proptest! {
     ) {
         let (sk, pk) = kem::from_seed(&seed);
         let blob = envelope::seal(&pk, &D, &aad, &pt).unwrap();
-        prop_assert_eq!(envelope::open(&sk, &D, &aad, &blob).unwrap().as_slice(), pt.as_slice());
+        let opened = envelope::open(&sk, &D, &aad, &blob).unwrap();
+        prop_assert_eq!(opened.as_slice(), pt.as_slice());
         let key = SymKey::from_bytes(&k).unwrap();
         let v = sym::seal_value(&key, &aad, &pt).unwrap();
-        prop_assert_eq!(sym::open_value(&key, &aad, &v).unwrap().as_slice(), pt.as_slice());
+        let opened = sym::open_value(&key, &aad, &v).unwrap();
+        prop_assert_eq!(opened.as_slice(), pt.as_slice());
     }
 
     /// Flipping any one bit anywhere in a sealed object makes open fail.

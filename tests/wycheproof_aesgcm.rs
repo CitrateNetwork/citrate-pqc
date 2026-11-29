@@ -64,7 +64,12 @@ fn aes256gcm_wycheproof() {
                         "seal tc {}",
                         t.tc_id
                     );
-                    assert_eq!(opened.unwrap().as_slice(), msg.as_slice(), "open tc {}", t.tc_id);
+                    assert_eq!(
+                        opened.unwrap().as_slice(),
+                        msg.as_slice(),
+                        "open tc {}",
+                        t.tc_id
+                    );
                     valid += 1;
                 }
                 "invalid" => {

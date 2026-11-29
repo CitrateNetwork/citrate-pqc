@@ -117,3 +117,48 @@ pub mod mlkem768 {
         super::mlkem768_raw::validate_private_key(&secret.0, &MlKem768Ciphertext::default())
     }
 }
+
+/// Raw AES-256-GCM seal (96-bit nonce): returns ciphertext || tag. For the
+/// Wycheproof known-answer tests of the backend CPE-1 and CPS-1 use. Reusing a
+/// (key, nonce) pair breaks confidentiality and integrity.
+pub fn aes256gcm_seal(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    pt: &[u8],
+) -> Result<Vec<u8>, PqcError> {
+    let mut buf = pt.to_vec();
+    let tag = crate::aead::seal_in_place(key, nonce, aad, &mut buf)?;
+    buf.extend_from_slice(&tag);
+    Ok(buf)
+}
+
+/// Raw AES-256-GCM open of ciphertext || tag.
+pub fn aes256gcm_open(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    ct_tag: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, PqcError> {
+    let split = ct_tag
+        .len()
+        .checked_sub(16)
+        .ok_or(PqcError::InvalidLength)?;
+    let tag: [u8; 16] = ct_tag[split..]
+        .try_into()
+        .map_err(|_| PqcError::InvalidLength)?;
+    let mut buf = Zeroizing::new(ct_tag[..split].to_vec());
+    crate::aead::open_in_place(key, nonce, aad, buf.as_mut_slice(), &tag)?;
+    Ok(buf)
+}
+
+/// Raw HKDF-SHA-256 (RFC 5869) to `len` bytes; more than 255 * 32 is
+/// [`PqcError::InvalidLength`].
+pub fn hkdf_sha256(
+    salt: &[u8],
+    ikm: &[u8],
+    info: &[u8],
+    len: usize,
+) -> Result<Zeroizing<Vec<u8>>, PqcError> {
+    crate::aead::hkdf(salt, ikm, info, len)
+}

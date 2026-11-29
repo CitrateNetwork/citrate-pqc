@@ -73,7 +73,10 @@ fn cps1_salt_uniqueness_10k() {
     let mut salts = HashSet::new();
     for i in 0..10_000u32 {
         let ct = sym::seal_value(&k, b"", &i.to_le_bytes()).unwrap();
-        assert!(salts.insert(ct[5..5 + CPS1_SALT_LEN].to_vec()), "salt repeated");
+        assert!(
+            salts.insert(ct[5..5 + CPS1_SALT_LEN].to_vec()),
+            "salt repeated"
+        );
     }
 }
 
