@@ -17,6 +17,9 @@ default = []
 # and for the read-only legacy readers. Never enable this feature in a consumer:
 # reusing encapsulation randomness breaks confidentiality.
 hazmat = []
+# Key generation and signing for release tooling (WP18). The shipped app only
+# verifies; never enable this in an app or service build.
+sign = []
 
 [dependencies]
 # ML-KEM-768 (FIPS 203). libcrux: formally verified portable implementation,
@@ -50,12 +53,26 @@ polyval = { version = "0.6.2", default-features = false, features = ["zeroize"] 
 hkdf = { version = "0.12.4", default-features = false }
 sha2 = { version = "0.10.8", default-features = false }
 subtle = { version = "2.6.1", default-features = false }
+# Signatures (WP06). ML-DSA-65: libcrux (same family as ML-KEM, formally
+# verified), portable only (no simd features: the 2026 AVX2 verify advisories
+# were in the vector backend), exact pin, >= 0.0.9 for RUSTSEC-2026-0076/0077/
+# 0125/0126. SLH-DSA: RustCrypto 0.1.0 (FIPS 205, the only stable release).
+# Ed25519: ed25519-dalek 3 on curve25519-dalek 5.1 (RUSTSEC-2026-0620 fixed),
+# strict verification.
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
+slh-dsa = { version = "=0.1.0", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize", "fast"] }
+# Pin only: slh-dsa 0.1.0 asks for `signature ^2.3.0-pre.4`, which also matches
+# later pre-releases that changed the rand_core traits and do not compile with
+# it. This keeps every resolver (ours and consumers') on the one it was built
+# against.
+signature = { version = "=2.3.0-pre.4", default-features = false }
 zeroize = { version = "1.8.1", default-features = false, features = ["zeroize_derive", "alloc"] }
 
 [dev-dependencies]
 # Self dev-dependency: the integration tests drive the known-answer vectors
 # through the `hazmat` functions; consumers never see the feature.
-citrate-pqc = { path = ".", features = ["hazmat"] }
+citrate-pqc = { path = ".", features = ["hazmat", "sign"] }
 hex = "0.4.3"
 proptest = "=1.5.0"
 rand_core = { version = "0.6.4", features = ["getrandom"] }

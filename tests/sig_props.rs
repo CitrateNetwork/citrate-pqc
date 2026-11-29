@@ -1,5 +1,6 @@
 //! L9-WP06 property: any single bit flip in either half, or in the message,
-//! fails RequireBoth (both algorithms).
+//! fails RequireBoth (both algorithms). 16 cases: an SLH-DSA-SHA2-128s
+//! signature costs about 10 s in the test profile.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic, missing_docs)]
 
 use citrate_pqc::sig::{self, DualPolicy, PqSigAlg, PqSigningKey};
@@ -7,7 +8,7 @@ use proptest::prelude::*;
 use rand_core::OsRng;
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
 
     #[test]
     fn prop_any_bitflip_fails_both_algs(slh in any::<bool>(), which in 0u8..3, pos in any::<usize>(), bit in 0u8..8,

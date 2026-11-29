@@ -44,7 +44,10 @@ fn acvp(file: &str, set: &str) -> Vec<AcvpCase> {
     let mut out = Vec::new();
     for g in f.test_groups {
         assert_eq!(g.parameter_set, set);
-        assert_eq!((g.signature_interface.as_str(), g.pre_hash.as_str()), ("external", "pure"));
+        assert_eq!(
+            (g.signature_interface.as_str(), g.pre_hash.as_str()),
+            ("external", "pure")
+        );
         out.extend(g.tests);
     }
     out
@@ -55,11 +58,20 @@ fn mldsa65_acvp_verify() {
     let cases = acvp("acvp/sigVer-ML-DSA-65.json", "ML-DSA-65");
     let mut passed = 0;
     for t in &cases {
-        let ok = hazmat::mldsa65_verify(&unhex(&t.pk), &unhex(&t.message), &unhex(&t.context), &unhex(&t.signature));
+        let ok = hazmat::mldsa65_verify(
+            &unhex(&t.pk),
+            &unhex(&t.message),
+            &unhex(&t.context),
+            &unhex(&t.signature),
+        );
         assert_eq!(ok, t.test_passed, "tc {}", t.tc_id);
         passed += usize::from(ok);
     }
-    assert_eq!((cases.len(), passed), (15, 3), "every ML-DSA-65 external/pure case ran");
+    assert_eq!(
+        (cases.len(), passed),
+        (15, 3),
+        "every ML-DSA-65 external/pure case ran"
+    );
 }
 
 #[test]
@@ -67,11 +79,20 @@ fn slhdsa_sha2_128s_acvp_verify() {
     let cases = acvp("acvp/sigVer-SLH-DSA-SHA2-128s.json", "SLH-DSA-SHA2-128s");
     let mut passed = 0;
     for t in &cases {
-        let ok = hazmat::slhdsa_sha2_128s_verify(&unhex(&t.pk), &unhex(&t.message), &unhex(&t.context), &unhex(&t.signature));
+        let ok = hazmat::slhdsa_sha2_128s_verify(
+            &unhex(&t.pk),
+            &unhex(&t.message),
+            &unhex(&t.context),
+            &unhex(&t.signature),
+        );
         assert_eq!(ok, t.test_passed, "tc {}", t.tc_id);
         passed += usize::from(ok);
     }
-    assert_eq!((cases.len(), passed), (14, 2), "every SLH-DSA-SHA2-128s external/pure case ran");
+    assert_eq!(
+        (cases.len(), passed),
+        (14, 2),
+        "every SLH-DSA-SHA2-128s external/pure case ran"
+    );
 }
 
 #[derive(Deserialize)]
@@ -100,7 +121,8 @@ struct WycheCase {
 
 #[test]
 fn mldsa65_wycheproof_verify() {
-    let f: Wyche = serde_json::from_str(&read_vector("wycheproof/mldsa_65_verify_test.json")).unwrap();
+    let f: Wyche =
+        serde_json::from_str(&read_vector("wycheproof/mldsa_65_verify_test.json")).unwrap();
     let (mut valid, mut invalid) = (0usize, 0usize);
     for g in &f.test_groups {
         let pk = unhex(&g.public_key);

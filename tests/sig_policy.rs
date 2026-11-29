@@ -18,7 +18,12 @@ fn signer(alg: PqSigAlg) -> Signer {
     let ed_seed = [7u8; 32];
     let ed_pk = sig::ed25519_public_key(&ed_seed);
     let (pq, pq_pk) = PqSigningKey::generate(alg, &mut OsRng).unwrap();
-    Signer { ed_seed, ed_pk, pq, pq_pk }
+    Signer {
+        ed_seed,
+        ed_pk,
+        pq,
+        pq_pk,
+    }
 }
 
 fn signed(s: &Signer, msg: &[u8]) -> DualSignature {
@@ -45,22 +50,56 @@ fn require_both_rejects_each_single_half() {
         // Ed25519 valid, PQ half invalid.
         let mut bad_pq = good.clone();
         bad_pq.pq[10] ^= 1;
-        assert_eq!(sig::verify_dual(DualPolicy::RequireBoth, MSG, &bad_pq, &s.ed_pk, Some(&s.pq_pk)), need_pq);
+        assert_eq!(
+            sig::verify_dual(
+                DualPolicy::RequireBoth,
+                MSG,
+                &bad_pq,
+                &s.ed_pk,
+                Some(&s.pq_pk)
+            ),
+            need_pq
+        );
         // Ed25519 valid, PQ half missing.
         let mut no_pq = good.clone();
         no_pq.pq.clear();
-        assert_eq!(sig::verify_dual(DualPolicy::RequireBoth, MSG, &no_pq, &s.ed_pk, Some(&s.pq_pk)), need_pq);
+        assert_eq!(
+            sig::verify_dual(
+                DualPolicy::RequireBoth,
+                MSG,
+                &no_pq,
+                &s.ed_pk,
+                Some(&s.pq_pk)
+            ),
+            need_pq
+        );
         // No pinned PQ key at all.
-        assert_eq!(sig::verify_dual(DualPolicy::RequireBoth, MSG, &good, &s.ed_pk, None), need_pq);
+        assert_eq!(
+            sig::verify_dual(DualPolicy::RequireBoth, MSG, &good, &s.ed_pk, None),
+            need_pq
+        );
         // PQ valid, Ed25519 half invalid.
         let mut bad_ed = good.clone();
         bad_ed.classical_ed25519[3] ^= 1;
         assert_eq!(
-            sig::verify_dual(DualPolicy::RequireBoth, MSG, &bad_ed, &s.ed_pk, Some(&s.pq_pk)),
+            sig::verify_dual(
+                DualPolicy::RequireBoth,
+                MSG,
+                &bad_ed,
+                &s.ed_pk,
+                Some(&s.pq_pk)
+            ),
             Err(PqcError::Authentication)
         );
         // Another message.
-        assert!(sig::verify_dual(DualPolicy::RequireBoth, b"other", &good, &s.ed_pk, Some(&s.pq_pk)).is_err());
+        assert!(sig::verify_dual(
+            DualPolicy::RequireBoth,
+            b"other",
+            &good,
+            &s.ed_pk,
+            Some(&s.pq_pk)
+        )
+        .is_err());
     }
 }
 
@@ -99,7 +138,10 @@ fn no_either_mode_exists() {
             DualPolicy::RequireBoth => 1,
         }
     }
-    assert_eq!(exhaustive(DualPolicy::ClassicalOnly) + exhaustive(DualPolicy::RequireBoth), 1);
+    assert_eq!(
+        exhaustive(DualPolicy::ClassicalOnly) + exhaustive(DualPolicy::RequireBoth),
+        1
+    );
 }
 
 #[test]
@@ -117,8 +159,15 @@ fn halves_are_bound_to_the_algorithm_and_the_context() {
         Err(PqcError::Policy(_))
     ));
     // The PQ half is a plain FIPS 204 signature under the dual context.
-    assert!(citrate_pqc::hazmat::mldsa65_verify(&s.pq_pk, MSG, DUAL_CONTEXT, &d.pq));
-    assert!(!citrate_pqc::hazmat::mldsa65_verify(&s.pq_pk, MSG, b"", &d.pq));
+    assert!(citrate_pqc::hazmat::mldsa65_verify(
+        &s.pq_pk,
+        MSG,
+        DUAL_CONTEXT,
+        &d.pq
+    ));
+    assert!(!citrate_pqc::hazmat::mldsa65_verify(
+        &s.pq_pk, MSG, b"", &d.pq
+    ));
 }
 
 #[test]
@@ -126,7 +175,10 @@ fn alg_codes_are_fixed() {
     assert_eq!(PqSigAlg::MlDsa65 as u8, 0x01);
     assert_eq!(PqSigAlg::SlhDsaSha2_128s as u8, 0x02);
     assert_eq!(PqSigAlg::try_from(0x01), Ok(PqSigAlg::MlDsa65));
-    assert_eq!(PqSigAlg::try_from(0x03), Err(PqcError::UnsupportedVersion(0x03)));
+    assert_eq!(
+        PqSigAlg::try_from(0x03),
+        Err(PqcError::UnsupportedVersion(0x03))
+    );
     assert_eq!(PqSigAlg::MlDsa65.public_key_len(), 1952);
     assert_eq!(PqSigAlg::MlDsa65.signature_len(), 3309);
     assert_eq!(PqSigAlg::SlhDsaSha2_128s.public_key_len(), 32);

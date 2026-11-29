@@ -10,7 +10,10 @@
 //!   HKDF-SHA-256, AES-256-GCM).
 //! - [`sym`] (L9-WP04): CPS-1, values under a long-lived symmetric key.
 //!
-//! Signatures and legacy readers land in later work packages. Wire formats:
+//! - [`sig`] (L9-WP06): dual signatures, Ed25519 plus ML-DSA-65 or
+//!   SLH-DSA-SHA2-128s, with a two-policy verifier (signing behind `sign`).
+//!
+//! Legacy readers land in a later work package. Wire formats:
 //! `docs/FORMATS.md`.
 
 mod error;
@@ -20,6 +23,7 @@ pub use error::PqcError;
 mod aead;
 pub mod envelope;
 pub mod kem;
+pub mod sig;
 pub mod sym;
 
 #[cfg(feature = "hazmat")]
