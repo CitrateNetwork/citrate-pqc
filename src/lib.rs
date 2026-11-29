@@ -12,3 +12,8 @@
 mod error;
 
 pub use error::PqcError;
+
+pub mod kem;
+
+#[cfg(feature = "hazmat")]
+pub mod hazmat;
