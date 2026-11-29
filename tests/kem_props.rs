@@ -59,6 +59,10 @@ fn os_rng_roundtrip() {
         let (ct, ss) = kem::encapsulate(&pk, &mut rng).unwrap();
         assert_eq!(kem::decapsulate(&sk, &ct).unwrap(), ss);
         let (sk2, _) = kem::try_generate(&mut rng).unwrap();
-        assert_ne!(kem::decapsulate(&sk2, &ct).unwrap(), ss, "another key never agrees");
+        assert_ne!(
+            kem::decapsulate(&sk2, &ct).unwrap(),
+            ss,
+            "another key never agrees"
+        );
     }
 }

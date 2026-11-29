@@ -21,13 +21,22 @@ table in the same commit.
 | `acvp/encapDecap-ML-KEM-768.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-KEM-encapDecap-FIPS203/internalProjection.json` | `a556952ce869bb89c3a3196a701dad89647c193a34c86eafb61a9d710d5b810f` | `507183d87e1fef5bb1694822b923c92eaffd4b18d98e9ecff65fd0c8ae174434` (subset) |
 | `wycheproof/x25519_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/x25519_test.json` | `35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d` | same (verbatim) |
 | `cctv/strcmp-ML-KEM-768.txt` | https://github.com/C2SP/CCTV | `b88c4b206254ac543df240097e0f1fcc6a664821` | `ML-KEM/strcmp/ML-KEM-768.txt` | `2b09aa46d8b1c7b9a549a25f009cbd3937b98df177e868d3eb6395930079e4fa` | same (verbatim) |
-| `cctv/unluckysample-ML-KEM-768.txt` | https://github.com/C2SP/CCTV | `b88c4b206254ac543df240097e0f1fcc6a664821` | `ML-KEM/unluckysample/ML-KEM-768.txt` | `fede6f787581dc708e5c3337d7e49de33333d23023470668cd0588b65ad0ba90` | same (verbatim) |
 | `cctv/modulus-ML-KEM-768.txt` | https://github.com/C2SP/CCTV | `b88c4b206254ac543df240097e0f1fcc6a664821` | `ML-KEM/modulus/ML-KEM-768.txt.gz` | `22308df988866e2731c9b79bfa0ce754ea962a77b198436d56bde6481a526af7` (gzip) | `1070efdae5c268a57935a33097316990831e7d4bb45d59abf0bfe4812535839a` (`gzip -dc`) |
 
-The CCTV accumulated ML-KEM-768 check (10 000 cases) needs no file: the inputs come
-from a SHAKE-128 stream over the empty string and the expected output hash
-`f7db260e1137a742e05fe0db9525012812b004d29040a5b606aad3d134b548d3` is published in
-`ML-KEM/README.md` of C2SP/CCTV at the commit above.
+The accumulated ML-KEM-768 check (10 000 cases) needs no file: inputs come from a
+SHAKE-128 stream over the empty string, outputs are absorbed into a second
+SHAKE-128, and the expected 32-byte output
+`8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc` is the
+`TestAccumulated` value in `src/crypto/mlkem/mlkem_test.go` of
+https://github.com/golang/go at commit `3fabb12ed4319bf21867d5ad5ff0032b9f21c8b1`
+(file SHA-256 `818bc011c3189462f5b8d2a611938b6ffecc265340248c1600ff178b23a116c8`).
+
+Not vendored, on purpose: the C2SP/CCTV accumulated hashes and the CCTV
+`unluckysample` vectors target FIPS 203 ipd, whose K-PKE.KeyGen computes G(d)
+without the domain-separation byte that the final standard appends. Every
+key-generation output differs, so those vectors cannot pass against a FIPS 203
+final implementation (checked: both fail here while NIST ACVP passes). The CCTV
+`strcmp` and `modulus` vectors do not depend on key generation and are vendored.
 
 ## Subset command (ACVP)
 

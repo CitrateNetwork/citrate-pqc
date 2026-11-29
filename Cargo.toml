@@ -20,12 +20,14 @@ hazmat = []
 
 [dependencies]
 # ML-KEM-768 (FIPS 203). libcrux: formally verified portable implementation,
-# the same crate the OpenMLS libcrux provider links for MLS 0x004D (WP09).
+# the crate family the OpenMLS libcrux provider links for MLS 0x004D (WP09).
 # `mlkem768` only: no `rand` (we pass our own randomness), no SIMD backends.
-libcrux-ml-kem = { version = "=0.0.8", default-features = false, features = ["mlkem768"] }
+# 0.0.10, not the 0.0.8 in older federation locks: 0.0.8 pulls libcrux-sha3
+# 0.0.8 (RUSTSEC-2026-0207, -0208) and libcrux-secrets 0.0.5 (RUSTSEC-2026-0212).
+libcrux-ml-kem = { version = "=0.0.10", default-features = false, features = ["mlkem768"] }
 # SHAKE-256 seed expansion and the SHA3-256 X-Wing combiner. Already in the
-# graph through libcrux-ml-kem.
-libcrux-sha3 = { version = "=0.0.8" }
+# graph through libcrux-ml-kem (same exact version).
+libcrux-sha3 = { version = "=0.0.10" }
 # X25519 (RFC 7748). `static_secrets` for the seed-derived key; `zeroize` wipes
 # StaticSecret and SharedSecret on drop.
 x25519-dalek = { version = "2.0.1", default-features = false, features = ["static_secrets", "zeroize", "precomputed-tables"] }

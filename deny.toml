@@ -1,9 +1,21 @@
 # cargo-deny policy for citrate-pqc (L9-WP03). Modelled on citrate-chain's
-# deny.toml, but stricter: a crypto crate carries no advisory ignores, and a new
-# license or source needs a reviewed edit to this file.
+# deny.toml, but stricter: no advisory ignores, and a
+# new license or source needs a reviewed edit to this file.
 
 [graph]
 all-features = true
+# The platforms the federation ships to. Limiting the graph to real targets drops
+# dependencies that exist only under tool cfgs (`cfg(hax)` proof tooling,
+# `cfg(valgrind_ct_test)` constant-time harness in libcrux-secrets), which are
+# never compiled into this crate.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
 
 [licenses]
 version = 2
@@ -21,7 +33,9 @@ version = 2
 yanked = "deny"
 unmaintained = "all"
 # No ignores. An advisory against any crate in this graph blocks merges until
-# the crate is upgraded or replaced.
+# the crate is upgraded or replaced. (.cargo/audit.toml carries one ignore for
+# cargo-audit, which reads the whole lockfile; that crate is outside the target
+# graph above, so cargo-deny never sees it.)
 ignore = []
 
 [bans]

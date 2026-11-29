@@ -55,11 +55,21 @@ fn x25519_vectors() {
         for t in &g.tests {
             // Every case in this file is "valid" or "acceptable": RFC 7748 defines
             // the output for all of them (including low-order and non-canonical u).
-            assert!(t.result == "valid" || t.result == "acceptable", "tc {}", t.tc_id);
+            assert!(
+                t.result == "valid" || t.result == "acceptable",
+                "tc {}",
+                t.tc_id
+            );
             let k: [u8; 32] = unhex_n(&t.private);
             let u: [u8; 32] = unhex_n(&t.public);
             let out = hazmat::x25519(&k, &u);
-            assert_eq!(hex::encode(out.as_slice()), t.shared, "tc {} {:?}", t.tc_id, t.flags);
+            assert_eq!(
+                hex::encode(out.as_slice()),
+                t.shared,
+                "tc {} {:?}",
+                t.tc_id,
+                t.flags
+            );
             n += 1;
         }
     }
@@ -94,7 +104,10 @@ fn xwing_low_order_ct_x_is_handled() {
         let a = kem::decapsulate(&sk, &forged).unwrap();
         let b = kem::decapsulate(&sk, &forged).unwrap();
         assert_eq!(a, b, "deterministic");
-        assert_ne!(a, honest, "a low-order ct_X never reproduces the honest secret");
+        assert_ne!(
+            a, honest,
+            "a low-order ct_X never reproduces the honest secret"
+        );
         assert_ne!(a.as_bytes(), &[0u8; 32]);
     }
 }

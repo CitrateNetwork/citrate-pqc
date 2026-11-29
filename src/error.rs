@@ -27,7 +27,9 @@ impl fmt::Display for PqcError {
             PqcError::InvalidLength => f.write_str("invalid input length"),
             PqcError::Decapsulation => f.write_str("decapsulation failed"),
             PqcError::Authentication => f.write_str("authentication failed"),
-            PqcError::UnsupportedVersion(b) => write!(f, "unsupported version or algorithm 0x{b:02x}"),
+            PqcError::UnsupportedVersion(b) => {
+                write!(f, "unsupported version or algorithm 0x{b:02x}")
+            }
             PqcError::Policy(why) => write!(f, "refused by policy: {why}"),
             PqcError::Rng => f.write_str("random number generator failure"),
         }

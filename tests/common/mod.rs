@@ -1,13 +1,21 @@
 //! Shared helpers for the integration tests: vector loading and a fixed-output
 //! RNG that replays a vector's randomness through the public `CryptoRngCore` API.
-#![allow(dead_code, clippy::expect_used, clippy::unwrap_used, clippy::panic, missing_docs)]
+#![allow(
+    dead_code,
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    missing_docs
+)]
 
 use rand_core::{CryptoRng, Error, RngCore};
 use std::path::PathBuf;
 
 /// Path of a vendored vector file (see `vectors/SOURCES.md`).
 pub fn vector_path(rel: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vectors").join(rel)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("vectors")
+        .join(rel)
 }
 
 pub fn read_vector(rel: &str) -> String {
@@ -20,7 +28,9 @@ pub fn unhex(s: &str) -> Vec<u8> {
 
 pub fn unhex_n<const N: usize>(s: &str) -> [u8; N] {
     let v = unhex(s);
-    v.as_slice().try_into().unwrap_or_else(|_| panic!("want {N} bytes, got {}", v.len()))
+    v.as_slice()
+        .try_into()
+        .unwrap_or_else(|_| panic!("want {N} bytes, got {}", v.len()))
 }
 
 /// Parse the CCTV `key = hex` block format: blank-line separated records.
@@ -35,7 +45,9 @@ pub fn kv_records(text: &str) -> Vec<Vec<(String, String)>> {
             }
             continue;
         }
-        let (k, v) = line.split_once('=').unwrap_or_else(|| panic!("bad line {line:.40}"));
+        let (k, v) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("bad line {line:.40}"));
         cur.push((k.trim().to_string(), v.trim().to_string()));
     }
     if !cur.is_empty() {
@@ -60,7 +72,10 @@ pub struct FixedRng {
 
 impl FixedRng {
     pub fn new(bytes: &[u8]) -> Self {
-        Self { bytes: bytes.to_vec(), pos: 0 }
+        Self {
+            bytes: bytes.to_vec(),
+            pos: 0,
+        }
     }
     pub fn exhausted(&self) -> bool {
         self.pos == self.bytes.len()
@@ -84,7 +99,9 @@ impl RngCore for FixedRng {
     fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Error> {
         let end = self.pos + dest.len();
         if end > self.bytes.len() {
-            return Err(Error::from(core::num::NonZeroU32::new(Error::CUSTOM_START).unwrap()));
+            return Err(Error::from(
+                core::num::NonZeroU32::new(Error::CUSTOM_START).unwrap(),
+            ));
         }
         dest.copy_from_slice(&self.bytes[self.pos..end]);
         self.pos = end;
@@ -108,7 +125,9 @@ impl RngCore for FailingRng {
         panic!("FailingRng::fill_bytes must not be called by fallible APIs");
     }
     fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), Error> {
-        Err(Error::from(core::num::NonZeroU32::new(Error::CUSTOM_START + 1).unwrap()))
+        Err(Error::from(
+            core::num::NonZeroU32::new(Error::CUSTOM_START + 1).unwrap(),
+        ))
     }
 }
 

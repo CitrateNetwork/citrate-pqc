@@ -4,8 +4,8 @@
 
 use citrate_pqc::hazmat::mlkem768;
 use citrate_pqc::kem::{
-    self, HybridPublicKey, HybridSecretKey, KemAlg, KemCiphertext, CIPHERTEXT_LEN,
-    PUBLIC_KEY_LEN, SECRET_KEY_LEN, SHARED_SECRET_LEN,
+    self, HybridPublicKey, HybridSecretKey, KemAlg, KemCiphertext, CIPHERTEXT_LEN, PUBLIC_KEY_LEN,
+    SECRET_KEY_LEN, SHARED_SECRET_LEN,
 };
 use citrate_pqc::PqcError;
 
@@ -59,15 +59,24 @@ fn rejects_wrong_lengths() {
     let (ek, dk) = mlkem768::keygen_internal(&[1u8; 32], &[2u8; 32]);
     let (c, _) = mlkem768::encaps_internal(&ek, &[4u8; 32]).unwrap();
     for n in [0usize, 1, 1183, 1185, 2400] {
-        assert_eq!(mlkem768::encaps_internal(&long(&ek, n), &[4u8; 32]).err(), Some(PqcError::InvalidLength));
+        assert_eq!(
+            mlkem768::encaps_internal(&long(&ek, n), &[4u8; 32]).err(),
+            Some(PqcError::InvalidLength)
+        );
         assert!(!mlkem768::check_encapsulation_key(&long(&ek, n)));
     }
     for n in [0usize, 1, 2399, 2401, 4800] {
-        assert!(matches!(mlkem768::decaps(&long(dk.as_slice(), n), &c), Err(PqcError::InvalidLength)));
+        assert!(matches!(
+            mlkem768::decaps(&long(dk.as_slice(), n), &c),
+            Err(PqcError::InvalidLength)
+        ));
         assert!(!mlkem768::check_decapsulation_key(&long(dk.as_slice(), n)));
     }
     for n in [0usize, 1, 1087, 1089, 1120] {
-        assert!(matches!(mlkem768::decaps(dk.as_slice(), &long(&c, n)), Err(PqcError::InvalidLength)));
+        assert!(matches!(
+            mlkem768::decaps(dk.as_slice(), &long(&c, n)),
+            Err(PqcError::InvalidLength)
+        ));
     }
 }
 
