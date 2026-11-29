@@ -1,0 +1,5 @@
+# Matches citrate-chain (rust-toolchain.toml channel 1.96.0) so every federation
+# consumer builds this crate with the compiler the chain is tested with.
+[toolchain]
+channel = "1.96.0"
+components = ["rustfmt", "clippy"]
