@@ -13,6 +13,9 @@
 //! - [`sig`] (L9-WP06): dual signatures, Ed25519 plus ML-DSA-65 or
 //!   SLH-DSA-SHA2-128s, with a two-policy verifier (signing behind `sign`).
 //!
+//! - [`channel`] (L9-WP16, provisional): the PQ inner channel for machine
+//!   links, sans-IO core (X-Wing handshake, AES-256-GCM frames, rekey).
+//!
 //! Legacy readers land in a later work package. Wire formats:
 //! `docs/FORMATS.md`.
 
@@ -21,6 +24,7 @@ mod error;
 pub use error::PqcError;
 
 mod aead;
+pub mod channel;
 pub mod envelope;
 pub mod kem;
 pub mod sig;

@@ -145,3 +145,27 @@ signing key is kept as its seed (ML-DSA-65: the 32-byte key-generation seed;
 SLH-DSA-SHA2-128s: `sk_seed || sk_prf || pk_seed`) and expanded per signature.
 ML-DSA signing is hedged (32 fresh random bytes per signature); SLH-DSA signing
 uses 16 fresh random bytes as `opt_rand`.
+
+## PQ inner channel `/citrate/pq-inner/1.0.0` (`channel`, L9-WP16, provisional)
+
+Runs inside an authenticated classical channel (libp2p Noise XX, WireGuard,
+WARP) and adds X-Wing key establishment, so traffic recorded today cannot be
+decrypted later with a quantum computer. Authentication stays with the outer
+channel; this layer binds the outer channel's peer ids and the link context.
+
+| Message | Bytes |
+|---|---|
+| msg1, dialer to listener | `"CPQ1"` \| `0x01` \| ephemeral X-Wing public key (1216) = 1221 |
+| msg2, listener to dialer | `"CPQ1"` \| `0x02` \| X-Wing ciphertext (1120) = 1125 |
+| frame | length (u32 BE, ciphertext + tag, 16 ..= 65552) \| AES-256-GCM ciphertext \| tag |
+
+- `T = SHA-256("citrate pq-inner v1 transcript" || msg1 || msg2)`.
+- Per direction (`0x01` dialer to listener, `0x02` listener to dialer):
+  `k = HKDF-SHA-256(salt = T, ikm = ss, info = "citrate pq-inner v1" || lp(min id) || lp(max id) || lp(context) || dir)`,
+  where `lp` is a u32 BE length prefix and the two peer ids are sorted.
+- Frame nonce `0x00000000 || counter (u64 BE)`, AAD `dir || epoch (u32 BE) || length header`.
+- Every 2^20 frames per direction: `k' = HKDF-SHA-256(salt = "", ikm = k, info = "citrate pq-inner v1 rekey" || dir)`, epoch + 1, counter 0.
+- Frames are strictly ordered; a dropped, replayed, reordered, reflected or
+  changed frame fails and closes the receiving direction. A binding mismatch
+  (other ids or context) gives different keys, so the first frame is the key
+  confirmation. Plaintext per frame is at most 64 KiB.
