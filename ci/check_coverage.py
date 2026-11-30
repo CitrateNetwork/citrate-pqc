@@ -40,26 +40,99 @@ PUB_FN = re.compile(r"^(?P<indent>\s*)pub (?:const )?(?:async )?(?:unsafe )?fn (
 IMPL = re.compile(r"^(?P<indent>\s*)impl(?:<[^>]*>)?\s+(?:[A-Za-z0-9_:<>, ]+\s+for\s+)?(?P<ty>[A-Z][A-Za-z0-9_]*)")
 
 
-def strip_comment(line: str) -> str:
-    """The line without a trailing `//` comment (string literals with // are rare in src)."""
-    i = line.find("//")
-    return line if i < 0 else line[:i]
+IDENT_CHAR = re.compile(r"[A-Za-z0-9_]")
+
+
+def code_view(text: str) -> list[str]:
+    """The source split into lines with comments removed and the contents of string, raw-string,
+    byte-string, char and byte literals blanked (the quotes stay). Line count and numbering are
+    kept, so a literal or block comment that spans lines leaves blank lines behind.
+
+    Brace counting, `pub fn` matching and the lint all read this view, so a `{` or `}` or `==`
+    inside a literal or comment never changes what is checked (reviewer-H @5feffa2).
+    """
+    out: list[str] = []
+    i, n = 0, len(text)
+    comment_depth = 0  # nested /* */ depth
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if comment_depth:
+            if c == "*" and nxt == "/":
+                comment_depth -= 1
+                i += 2
+            elif c == "/" and nxt == "*":
+                comment_depth += 1
+                i += 2
+            else:
+                if c == "\n":
+                    out.append(c)
+                i += 1
+            continue
+        if c == "/" and nxt == "/":
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "/" and nxt == "*":
+            comment_depth = 1
+            i += 2
+            continue
+        prev_ident = i > 0 and IDENT_CHAR.match(text[i - 1]) is not None
+        # raw strings: r"..", r#".."#, br#".."#
+        m = None if prev_ident else re.compile(r"b?r(#*)\"").match(text, i)
+        if m:
+            close = '"' + m.group(1)
+            j = text.find(close, m.end())
+            j = n if j < 0 else j
+            out.append(text[i : m.end()])
+            out.append(re.sub(r"[^\n]", " ", text[m.end() : j]))
+            out.append(close)
+            i = j + len(close)
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append('"' + re.sub(r"[^\n]", " ", text[i + 1 : j]) + '"')
+            i = j + 1
+            continue
+        if c == "'":
+            # char literal ('x', '\n', '\u{7b}', '{') or a lifetime / label ('a)
+            if nxt == "\\":
+                j = text.find("'", i + 3)  # an escape is at least two chars, so a quoted quote is skipped
+                if j >= 0:
+                    out.append("' '")
+                    i = j + 1
+                    continue
+            elif i + 2 < n and text[i + 2] == "'" and nxt != "\n":
+                out.append("' '")
+                i += 3
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out).split("\n")
 
 
 def non_test_lines(lines: list[str]) -> list[tuple[int, str, str]]:
-    """(line number, comment-free line, raw line) for every line outside a `#[cfg(test)]` item.
+    """(line number, code view of the line, raw line) for every line outside a `#[cfg(test)]` item.
 
     The skip covers exactly the item the attribute applies to: a block item (`mod tests {`,
     `fn helper() {`, `impl ... {`) up to its matching closing brace, or a one-line item (`const`,
-    `use`, ...) up to its `;`. Code after it is checked again.
+    `use`, ...) up to its `;`. Code after it is checked again. Braces are counted on the code
+    view, so literals and comments cannot move the end of the item.
+
+    Only the exact attribute `#[cfg(test)]` marks a test item. `#[cfg(any(test, ...))]` and
+    `#[cfg(all(test, ...))]` items are checked as production code: that is fail-closed (a false
+    finding at worst, never a hidden one).
     """
     out: list[tuple[int, str, str]] = []
     skipping = False  # inside a cfg(test) item
     depth = 0  # brace depth inside that item
     seen_open = False
     pending = False  # saw #[cfg(test)], the item has not started yet
+    view = code_view("\n".join(lines))
     for n, raw in enumerate(lines, 1):
-        line = strip_comment(raw)
+        line = view[n - 1]
         attr = None if skipping or pending else re.match(r"^\s*#\[cfg\(test\)\]", line)
         if attr:
             pending = True

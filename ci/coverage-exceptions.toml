@@ -51,11 +51,6 @@ reason = "SymKey::generate draws from the RNG, so it has no fixed vector; its ou
 
 [[exception]]
 fn = "sym::SymKey::as_bytes"
-kind = "vector"
-reason = "accessor or constructor exercised inside the property tests through the value it wraps; the name check cannot see the type there. Part 2 adds a named round-trip property."
-
-[[exception]]
-fn = "sym::SymKey::as_bytes"
 kind = "property"
 reason = "accessor or constructor exercised inside the vector tests through the value it wraps; the name check cannot see the type there. Part 2 adds a named round-trip property."
 
@@ -100,36 +95,6 @@ kind = "vector"
 reason = "ML-DSA-65 and SLH-DSA are vector-tested below this API (sig_kat.rs, sig_wycheproof.rs, through hazmat); a committed dual-signature golden that verify_dual must accept is part 2."
 
 [[exception]]
-fn = "channel::ClientHandshake::start"
-kind = "vector"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::ClientHandshake::start"
-kind = "property"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::ClientHandshake::finish"
-kind = "vector"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::ClientHandshake::finish"
-kind = "property"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::server_respond"
-kind = "vector"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::server_respond"
-kind = "property"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
 fn = "channel::Session::seal_frame"
 kind = "vector"
 reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
@@ -167,11 +132,6 @@ reason = "channel is provisional (P until L9-WP16 closes); its tests are determi
 [[exception]]
 fn = "channel::Session::recv_epoch"
 kind = "property"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::frame_len"
-kind = "vector"
 reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
 
 [[exception]]
