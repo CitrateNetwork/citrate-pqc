@@ -85,6 +85,29 @@ class Coverage(unittest.TestCase):
         code, out = run(tree({"kem": src}, {"kat.rs": VECTOR_TEST, "props.rs": PROP_TEST}))
         self.assertEqual(code, 0, out)
 
+    def test_cfg_test_item_mid_file_does_not_hide_the_rest(self):
+        # Reviewer-E's probe: a one-line cfg(test) item, then new API with an L1 violation.
+        for item in (
+            "#[cfg(test)]\n    const _PROBE: u8 = 0;\n",
+            "#[cfg(test)]\n    fn helper() -> u8 {\n        1\n    }\n",
+            "#[cfg(test)]\n    mod t {\n        fn f() {}\n    }\n",
+            "#[cfg(test)] fn inline_helper() -> u8 { 1 }\n",
+            "#[cfg(test)]\n    #[allow(dead_code)]\n    fn two_attrs() {}\n",
+        ):
+            src = KEM + "\n    " + item + "    pub fn brand_new_api(key: &[u8], other: &[u8]) -> bool { key == other }\n"
+            code, out = run(tree({"kem": src}, {"kat.rs": VECTOR_TEST, "props.rs": PROP_TEST}))
+            self.assertEqual(code, 1, item + out)
+            self.assertIn("kem::brand_new_api has no vector test", out, item)
+            self.assertIn("L1", out, item)
+
+    def test_pub_mod_missing_from_the_list_fails(self):
+        root = tree({"kem": KEM}, {"kat.rs": VECTOR_TEST, "props.rs": PROP_TEST})
+        (root / "src" / "lib.rs").write_text("pub mod kem;\npub mod brand_new;\n#[cfg(feature = \"hazmat\")]\npub mod hazmat;\n")
+        code, out = run(root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("pub mod brand_new is public API but not in PUBLIC_MODULES", out)
+        self.assertNotIn("hazmat", out)
+
     def test_exception_with_reason_passes_and_stale_exception_fails(self):
         exc = """
             [[exception]]

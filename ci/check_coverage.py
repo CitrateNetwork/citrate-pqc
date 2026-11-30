@@ -46,18 +46,55 @@ def strip_comment(line: str) -> str:
     return line if i < 0 else line[:i]
 
 
+def non_test_lines(lines: list[str]) -> list[tuple[int, str, str]]:
+    """(line number, comment-free line, raw line) for every line outside a `#[cfg(test)]` item.
+
+    The skip covers exactly the item the attribute applies to: a block item (`mod tests {`,
+    `fn helper() {`, `impl ... {`) up to its matching closing brace, or a one-line item (`const`,
+    `use`, ...) up to its `;`. Code after it is checked again.
+    """
+    out: list[tuple[int, str, str]] = []
+    skipping = False  # inside a cfg(test) item
+    depth = 0  # brace depth inside that item
+    seen_open = False
+    pending = False  # saw #[cfg(test)], the item has not started yet
+    for n, raw in enumerate(lines, 1):
+        line = strip_comment(raw)
+        attr = None if skipping or pending else re.match(r"^\s*#\[cfg\(test\)\]", line)
+        if attr:
+            pending = True
+            line = line[attr.end() :]  # an item on the same line starts here
+            if not line.strip():
+                continue
+        if pending:
+            if not line.strip() or re.match(r"^\s*#\[", line):
+                continue  # blank lines and further attributes belong to the same item
+            pending, skipping, depth, seen_open = False, True, 0, False
+        if skipping:
+            depth += line.count("{") - line.count("}")
+            seen_open = seen_open or "{" in line
+            if (seen_open and depth <= 0) or (not seen_open and line.rstrip().endswith(";")):
+                skipping = False
+            continue
+        out.append((n, line, raw))
+    return out
+
+
+def public_modules() -> list[str]:
+    """The `pub mod` names in src/lib.rs, minus `hazmat`; each must be in PUBLIC_MODULES."""
+    lib = ROOT / "src" / "lib.rs"
+    if not lib.exists():
+        return PUBLIC_MODULES
+    mods = re.findall(r"^\s*pub mod ([a-z_][a-z0-9_]*)\s*;", lib.read_text(), re.M)
+    return [m for m in mods if m != "hazmat"]
+
+
 def public_fns(module: str) -> list[tuple[str, str | None, int]]:
     """(name, impl type or None, line) for each public fn of src/<module>.rs."""
     path = ROOT / "src" / f"{module}.rs"
     out: list[tuple[str, str | None, int]] = []
     impl_stack: list[tuple[int, str]] = []  # (indent, type)
-    in_test = False
-    for n, raw in enumerate(path.read_text().splitlines(), 1):
-        line = strip_comment(raw)
-        if re.match(r"^\s*#\[cfg\(test\)\]", line):
-            in_test = True
-        if in_test:
-            continue
+    for n, line, _raw in non_test_lines(path.read_text().splitlines()):
         m = IMPL.match(line)
         if m and line.rstrip().endswith("{"):
             impl_stack.append((len(m.group("indent")), m.group("ty")))
@@ -116,6 +153,11 @@ def coverage(list_table: bool) -> tuple[list[str], int]:
     exceptions = load_exceptions()
     used: set[tuple[str, str]] = set()
     findings: list[str] = []
+    for module in public_modules():
+        if module not in PUBLIC_MODULES:
+            findings.append(
+                f"src/lib.rs: pub mod {module} is public API but not in PUBLIC_MODULES of ci/check_coverage.py"
+            )
     for module in PUBLIC_MODULES:
         for name, ty, line in public_fns(module):
             fq = f"{module}::{ty + '::' if ty else ''}{name}"
@@ -149,13 +191,7 @@ def lint() -> list[str]:
     for p in sorted((ROOT / "src").rglob("*.rs")):
         rel = p.relative_to(ROOT)
         lines = p.read_text().splitlines()
-        in_test = False
-        for n, raw in enumerate(lines, 1):
-            line = strip_comment(raw)
-            if re.match(r"^\s*#\[cfg\(test\)\]", line):
-                in_test = True
-            if in_test:
-                continue
+        for n, line, _raw in non_test_lines(lines):
             if "aes_gcm_siv" in line or re.search(r"blake3::derive_key", line):
                 findings.append(f"{rel}:{n}: L3 aes_gcm_siv / blake3::derive_key is not written by new code (P-AEAD, P-KDF)")
             if ("==" in line or "!=" in line) and L1.search(line) and not L1_OK.search(line):
