@@ -1,0 +1,33 @@
+[package]
+name = "citrate-pqc-chain-golden"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.96.0"
+license = "Apache-2.0"
+publish = false
+description = "L9-WP05: golden vectors that freeze citrate-chain storage crypto formats (QSSP v1, at-rest v2) from outside the chain"
+
+# Its own workspace and lockfile. The chain graph (RocksDB, the execution engine)
+# never enters citrate-pqc's Cargo.lock or its default CI; the `chain-golden`
+# CI job builds it.
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+# Rule 12: federation manifest [[drift]] row consumer = "citrate-pqc",
+# dep_repo = "citrate-chain", file = "chain-golden/Cargo.toml",
+# pin_field = "citrate-storage". The rev is [repos.citrate-chain].rev; a chain
+# pin bump moves it here and these tests must stay green on the new rev.
+citrate-storage = { git = "https://github.com/CitrateNetwork/citrate-chain", rev = "68434069de707e8454a1313a1f2e20ba449300f5" }
+# The reference readers in tests/common use the same primitive crates
+# citrate-storage uses at that rev, and none of its code.
+pqcrypto-kyber = "0.8"
+pqcrypto-traits = "0.3"
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+sha3 = "0.10"
+aes-gcm = "0.10"
+blake3 = "1.5"
+rand = "0.8"
+serde_json = "1.0"
+hex = "0.4"
