@@ -112,5 +112,40 @@ class MutationFloor(unittest.TestCase):
         self.assertIn("unexpected outcome summary", out)
 
 
+def ratchet(base: str | None, head: str | None) -> tuple[int, str]:
+    root = pathlib.Path(tempfile.mkdtemp(prefix="mutr-"))
+    b = root / "base.toml"
+    h = root / "head.toml"
+    b.write_text(base or "")  # an empty base file = the base has no floor file
+    if head is not None:
+        h.write_text(head)
+    p = subprocess.run([sys.executable, str(CHECK), "--ratchet", str(b), str(h)], capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+class FloorOnlyRises(unittest.TestCase):
+    # Reviewer R4 on #20: the PR-time job compares the floor file at the PR base and at head.
+    def test_a_lowered_floor_fails(self):
+        code, out = ratchet(FLOOR, FLOOR.replace("sym = 80.0", "sym = 60.0"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("sym: floor lowered from 80.0 to 60.0", out)
+
+    def test_a_removed_group_fails(self):
+        code, out = ratchet(FLOOR, "[floor]\nenvelope = 80.0\nsym = 80.0\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("verify_dual: floor row removed", out)
+
+    def test_a_deleted_floor_file_fails(self):
+        code, out = ratchet(FLOOR, None)
+        self.assertEqual(code, 1, out)
+        self.assertIn("deleted", out)
+
+    def test_raised_or_unchanged_floors_and_a_first_floor_pass(self):
+        self.assertEqual(ratchet(FLOOR, FLOOR)[0], 0)
+        self.assertEqual(ratchet(FLOOR, FLOOR.replace("sym = 80.0", "sym = 85.5"))[0], 0)
+        self.assertEqual(ratchet(None, FLOOR)[0], 0)
+        self.assertEqual(ratchet(None, None)[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
