@@ -126,3 +126,37 @@ jobs:
       - name: node --test
         working-directory: ts
         run: node --version && node --test test/*.test.ts
+
+  # L9-WP05: citrate-chain storage crypto formats (at-rest v2, QSSP v1) frozen by the goldens in
+  # golden/chain/. chain-golden/ is its own workspace and lockfile, so citrate-storage (RocksDB,
+  # the execution engine) never enters citrate-pqc's Cargo.lock or the rust job. Its git
+  # dependency is pinned to the federation manifest's citrate-chain rev (Rule 12 [[drift]] row).
+  chain-golden:
+    name: chain-golden
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Rust (rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.96.0
+          components: rustfmt, clippy
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            chain-golden/target
+          key: pqc-chain-golden-${{ runner.os }}-${{ hashFiles('chain-golden/Cargo.lock', 'rust-toolchain.toml') }}
+      - name: cargo fmt
+        working-directory: chain-golden
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        working-directory: chain-golden
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo test (verify only; the generator is ignored)
+        working-directory: chain-golden
+        run: cargo test --locked

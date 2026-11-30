@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "cf": "blocks",
+      "plaintext": "626c6f636b20626f6479206279746573",
+      "record_key": "1111111111111111111111111111111111111111111111111111111111111111",
+      "sealed": "51535350020198fa3e184fdb57b89118c111a35dfe1b2c97532d61e884748f33a50ecae4401d678adf9400c47809c9fa6835"
+    },
+    {
+      "cf": "state",
+      "plaintext": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+      "record_key": "006163636f756e7401",
+      "sealed": "515353500201d1edef1e1d51e55cda5d02fc7d2b04883716fc4ff364737b218aaae4469aed583e264f043fca03a9c62f5e3c8d0be85d9d433653c01aca7f27113f03cc72f68b71235a6a3cc02ec6db13f7f7344118b7fa7e09ac1ace8ed3d411bb4d87e67f0f86e8a15584bb8189aaeb7b4b3de5623d9baef2f742b70da75418349792f9c878e399edf13d8e7ae6d41f7a2b2ad6a634f401c16da36803d69e4a664adf1ba5357397b3fbc0ec04b1fe337d1f5d1166c808f16ee8dc3812a9a295696534b503b0988d3abcc133af70067c568a7bec697affc29a1b41b90fdfac75cde3766aa4518ca1af24a84142a11d2dd1656887e5e2dcd86eca82396775698ba5e56844a9f8466cca4a74a95c8706c1d0f882ede20b79d26c66c10457dfde925bc0f595dbaed290b3fa0fe2837a9b134f7c06a157775874f8cbdad25bf4312e71ec9b2daf9007e0b55142503a35"
+    },
+    {
+      "cf": "metadata",
+      "plaintext": "656d707479207265636f7264206b6579",
+      "record_key": "",
+      "sealed": "515353500201c042fa41344489ed8728b76f5517149f7237544488477e862a03858cb95c1ea53e8d388d031dcdff1a44977f"
+    },
+    {
+      "cf": "dag_tips",
+      "plaintext": "",
+      "record_key": "746970",
+      "sealed": "5153535002013d75f4586895c45657af4b53153a37be940eeda5e7b57c968d623995"
+    },
+    {
+      "cf": "default",
+      "plaintext": "76",
+      "record_key": "6b",
+      "sealed": "515353500201864c922d1115884166c46e775f32235ac642512500bba22d974f99a40c"
+    },
+    {
+      "cf": "future_cf_not_in_the_list",
+      "plaintext": "6120636f6c756d6e2066616d696c7920616464656420616674657220636f6e737472756374696f6e",
+      "record_key": "6c61746572",
+      "sealed": "51535350020171ad3e194bdeeb377d61f8e0c9f744d44aef8a47f5d1a307ac096fb2a493474f866db17b7f15a72f87f4c126126f5e0cfc65ba6275c2b51d77a4f4968274f43bc89db24c"
+    }
+  ],
+  "format": "citrate-storage at-rest value v2: \"QSSP\" | 0x02 | 0x01 (AES-256-GCM) | nonce (12) | ct+tag; per-CF key BLAKE3 derive_key(\"citrate-storage/at-rest/v1/cf/\" + cf, master); AAD = cf || 0x00 || record key",
+  "key_commitment": "9b5ab8e918f24b7d093f290d1712a2e0750d17a9100353031ed2716cb4cce56a",
+  "master_key": "7f7f15902c77d15bf5133d257f669e0d5fc6f72aa437b06c8995ec93e00109d4",
+  "source": {
+    "crate": "citrate-storage",
+    "files": [
+      "core/storage/src/crypto/at_rest.rs",
+      "core/storage/src/crypto/quantum_safe.rs"
+    ],
+    "repo": "CitrateNetwork/citrate-chain",
+    "rev": "68434069de707e8454a1313a1f2e20ba449300f5"
+  }
+}
