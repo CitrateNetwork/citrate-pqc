@@ -3,6 +3,7 @@
 
     python3 ci/check_mutation_floor.py mutants.out/outcomes.json   # check against the floor
     python3 ci/check_mutation_floor.py --root DIR OUTCOMES          # floor file of another tree
+    python3 ci/check_mutation_floor.py --ratchet BASE.toml HEAD.toml # PR time: floors never fall
 
 Reads the outcomes.json that cargo-mutants (27.x) writes and scores three groups:
 - envelope       every mutant in src/envelope.rs (CPE-1)
@@ -13,8 +14,10 @@ score = caught / (caught + missed + timeout), in percent, one decimal. A timeout
 not caught (a mutant the tests could not finish on is not shown to be killed). Unviable mutants
 (that do not build) are left out.
 
-ci/mutation-floor.toml holds one floor per group. It only rises: a group below its floor fails,
-and a group above it by 1 point or more is reported so the floor is raised in the same PR. With no
+ci/mutation-floor.toml holds one floor per group. It only rises. A run below a floor fails; a run
+1 point or more above it is reported (in the job's step summary) so the next PR raises the floor.
+`--ratchet` (the PR-time assurance job) compares the file at the PR base with the head: a lowered
+floor, a removed group or a deleted file fails (an empty BASE file means the base had none). With no
 floor file yet (the first run), the scores are printed with the TOML to record, and the check
 passes. A group with no mutants at all fails: a filter or a refactor that drops a group must not
 pass as a perfect score.
@@ -68,7 +71,34 @@ def score(c: dict[str, int]) -> float | None:
     return None if n == 0 else round(100.0 * c["caught"] / n, 1)
 
 
+def floors(path: pathlib.Path) -> dict[str, float] | None:
+    """The [floor] table of a floor file, or None when the file is absent or empty."""
+    if not path.exists() or not path.read_text().strip():
+        return None
+    return {k: float(v) for k, v in tomllib.loads(path.read_text()).get("floor", {}).items()}
+
+
+def ratchet(base_path: pathlib.Path, head_path: pathlib.Path) -> int:
+    base, head = floors(base_path), floors(head_path)
+    findings: list[str] = []
+    if base is not None and head is None:
+        findings.append("ci/mutation-floor.toml was deleted; floors only rise")
+    elif base is not None and head is not None:
+        for g, v in sorted(base.items()):
+            if g not in head:
+                findings.append(f"{g}: floor row removed (was {v})")
+            elif head[g] < v:
+                findings.append(f"{g}: floor lowered from {v} to {head[g]}")
+    for f in findings:
+        print(f)
+    if not findings:
+        print("mutation floor: no group lowered or removed")
+    return 1 if findings else 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--ratchet"] and len(argv) == 3:
+        return ratchet(pathlib.Path(argv[1]), pathlib.Path(argv[2]))
     root = ROOT
     if "--root" in argv:
         i = argv.index("--root")

@@ -76,6 +76,16 @@ jobs:
         run: python3 ci/check_coverage.py --list
       - name: Self-test of the mutation floor check (L9-WP19 part 3)
         run: python3 -m unittest ci/check_mutation_floor_test.py
+      - name: Mutation floor only rises (PR base vs head)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          base="$RUNNER_TEMP/mutation-floor-base.toml"
+          git show "$BASE_SHA:ci/mutation-floor.toml" > "$base" 2>/dev/null || : > "$base"
+          python3 ci/check_mutation_floor.py --ratchet "$base" ci/mutation-floor.toml
 
   # L9-WP19 part 3: mutation score floor (cargo-mutants) on CPE-1 (src/envelope.rs), CPS-1
   # (src/sym.rs) and sig::verify_dual. Weekly and on demand, never on a PR (a full run takes long).
