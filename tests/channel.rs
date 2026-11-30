@@ -6,8 +6,8 @@
 mod common;
 
 use citrate_pqc::channel::{
-    self, ChannelBinding, ClientHandshake, Session, FRAME_HEADER_LEN, MAX_FRAME_PLAINTEXT,
-    REKEY_INTERVAL,
+    self, ChannelBinding, ClientHandshake, LinkAuth, Session, FRAME_HEADER_LEN,
+    MAX_FRAME_PLAINTEXT, REKEY_INTERVAL,
 };
 use citrate_pqc::PqcError;
 use common::FailingRng;
@@ -20,6 +20,7 @@ fn binding(local: &[u8], remote: &[u8], ctx: &'static [u8]) -> ChannelBinding {
         local_id: local.to_vec(),
         remote_id: remote.to_vec(),
         context: ctx,
+        auth: LinkAuth::OuterChannel,
     }
 }
 

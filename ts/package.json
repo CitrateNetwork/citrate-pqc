@@ -1,0 +1,15 @@
+{
+  "name": "@citrate/pqc-envelope",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TypeScript twin of citrate-pqc: X-Wing (ML-KEM-768 + X25519), CPE-1 and CPS-1, on node:crypto only",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "engines": {
+    "node": ">=24.7.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}

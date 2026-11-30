@@ -104,3 +104,25 @@ jobs:
           tool: cargo-audit@0.23.0
       - name: cargo audit (ignores only in .cargo/audit.toml, each with reason and expiry)
         run: cargo audit --deny warnings
+
+  # L9-WP17: the TypeScript twin (ts/, node:crypto only, no npm dependencies) against the
+  # upstream X-Wing vectors and the Rust goldens, on the oldest supported Node (24.7: the first
+  # with ML-KEM in node:crypto) and the current one.
+  ts:
+    name: ts (node ${{ matrix.node }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24.7.0", "26"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: node --test
+        working-directory: ts
+        run: node --version && node --test test/*.test.ts

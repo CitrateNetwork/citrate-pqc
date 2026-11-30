@@ -1,9 +1,12 @@
 //! PQ inner channel `/citrate/pq-inner/1.0.0` (profile P-LINK, lane 3.1
 //! `channel`, provisional until L9-WP16 closes): sans-IO core.
 //!
-//! Runs inside an already authenticated classical channel (libp2p Noise XX,
-//! WireGuard, WARP). That channel keeps authentication; this layer adds
-//! harvest-now-decrypt-later protection with an ephemeral X-Wing exchange:
+//! Runs inside a classical channel (libp2p Noise XX, WireGuard, WARP) and adds
+//! harvest-now-decrypt-later protection with an ephemeral X-Wing exchange. The
+//! exchange itself is unauthenticated, so every [`ChannelBinding`] states how
+//! the peers are authenticated ([`LinkAuth`], required): by the outer channel,
+//! or by a 32-byte pairing secret from an out-of-band step, mixed into the keys
+//! (`ikm = ss || secret`, info gains `" psk"` after the label):
 //!
 //! ```text
 //! dialer   -> listener  msg1 = "CPQ1" | 0x01 | X-Wing public key (1216)       ephemeral
@@ -30,6 +33,7 @@ use core::fmt;
 
 use rand_core::CryptoRngCore;
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::aead::{self, KEY_LEN, NONCE_LEN, TAG_LEN};
@@ -59,15 +63,67 @@ const MSG2: u8 = 0x02;
 pub(crate) const MSG1_LEN: usize = 5 + PUBLIC_KEY_LEN;
 pub(crate) const MSG2_LEN: usize = 5 + CIPHERTEXT_LEN;
 const LABEL: &[u8] = b"citrate pq-inner v1";
+/// Follows `LABEL` in the info of a pairing-secret key (never a length prefix's
+/// first byte, so the two schedules cannot collide).
+const PSK_LABEL: &[u8] = b" psk";
 const DIR_TO_LISTENER: u8 = 0x01;
 const DIR_TO_DIALER: u8 = 0x02;
 const CLOSED: &str = "channel closed after a failure";
 const EXHAUSTED: &str = "pq-inner channel exhausted; reconnect";
 
+/// How the two peers of a link are authenticated. Required in every
+/// [`ChannelBinding`]: there is no default, so a caller always states it.
+///
+/// The X-Wing exchange alone is unauthenticated. Over a link nobody has
+/// authenticated yet (a pairing connection), [`LinkAuth::OuterChannel`] lets a
+/// machine in the middle run one handshake with each side and read everything.
+#[derive(Clone)]
+pub enum LinkAuth {
+    /// The outer channel authenticated both `local_id` and `remote_id` (libp2p
+    /// Noise XX with the PeerIds checked, a WireGuard peer key). Nothing extra is
+    /// mixed into the keys; the v1 key schedule is unchanged.
+    OuterChannel,
+    /// A 32-byte secret both sides hold from an out-of-band step (the pairing
+    /// invite's QR code or link), mixed into every key. A machine in the middle
+    /// without it derives other keys, so the first frame fails both ways.
+    PairingSecret(PairingSecret),
+}
+
+impl fmt::Debug for LinkAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LinkAuth::OuterChannel => f.write_str("OuterChannel"),
+            LinkAuth::PairingSecret(_) => f.write_str("PairingSecret(<redacted>)"),
+        }
+    }
+}
+
+/// A 32-byte pairing secret (wiped on drop, never printed).
+///
+/// Exactly 32 bytes from a CSPRNG, carried out of band. Never a short code: a
+/// six-digit code here would fall to an offline search of 10^6 guesses against
+/// one intercepted frame. A short code needs a PAKE, which this crate does not
+/// provide.
+#[derive(Clone)]
+pub struct PairingSecret(Zeroizing<[u8; 32]>);
+
+impl PairingSecret {
+    /// Takes exactly 32 bytes; an all-zero value is refused.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, PqcError> {
+        let b: [u8; 32] = bytes.try_into().map_err(|_| PqcError::InvalidLength)?;
+        let b = Zeroizing::new(b);
+        if bool::from(b.as_slice().ct_eq(&[0u8; 32][..])) {
+            return Err(PqcError::Policy("pairing secret must not be all zero"));
+        }
+        Ok(PairingSecret(b))
+    }
+}
+
 /// What both sides bind into the keys. `local_id` and `remote_id` are the two
-/// peers' ids as the outer channel authenticated them (libp2p PeerIds);
-/// `context` names the link (for a cluster, its group id). None may be empty.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// peers' ids (as the outer channel authenticated them, or as the pairing
+/// invite names them); `context` names the link (for a cluster, its group id);
+/// `auth` says how the peers are authenticated. None of the ids may be empty.
+#[derive(Clone)]
 pub struct ChannelBinding {
     /// This side's id.
     pub local_id: Vec<u8>,
@@ -75,6 +131,19 @@ pub struct ChannelBinding {
     pub remote_id: Vec<u8>,
     /// The link context, for example a cluster group id.
     pub context: &'static [u8],
+    /// How the peers are authenticated (required).
+    pub auth: LinkAuth,
+}
+
+impl fmt::Debug for ChannelBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChannelBinding")
+            .field("local_id", &self.local_id)
+            .field("remote_id", &self.remote_id)
+            .field("context", &self.context)
+            .field("auth", &self.auth)
+            .finish()
+    }
 }
 
 impl ChannelBinding {
@@ -191,11 +260,33 @@ impl Dir {
             (&binding.remote_id, &binding.local_id)
         };
         let (la, lb, lc) = (lp(a)?, lp(b)?, lp(binding.context)?);
-        let key = aead::hkdf32(
-            t,
-            ss,
-            &[LABEL, &la, a, &lb, b, &lc, binding.context, &[label]],
-        )?;
+        let key = match &binding.auth {
+            LinkAuth::OuterChannel => aead::hkdf32(
+                t,
+                ss,
+                &[LABEL, &la, a, &lb, b, &lc, binding.context, &[label]],
+            )?,
+            LinkAuth::PairingSecret(psk) => {
+                let mut ikm = Zeroizing::new([0u8; 64]);
+                ikm[..32].copy_from_slice(ss);
+                ikm[32..].copy_from_slice(psk.0.as_ref());
+                aead::hkdf32(
+                    t,
+                    ikm.as_ref(),
+                    &[
+                        LABEL,
+                        PSK_LABEL,
+                        &la,
+                        a,
+                        &lb,
+                        b,
+                        &lc,
+                        binding.context,
+                        &[label],
+                    ],
+                )?
+            }
+        };
         Ok(Dir {
             key,
             label,
