@@ -148,10 +148,14 @@ uses 16 fresh random bytes as `opt_rand`.
 
 ## PQ inner channel `/citrate/pq-inner/1.0.0` (`channel`, L9-WP16, provisional)
 
-Runs inside an authenticated classical channel (libp2p Noise XX, WireGuard,
-WARP) and adds X-Wing key establishment, so traffic recorded today cannot be
-decrypted later with a quantum computer. Authentication stays with the outer
-channel; this layer binds the outer channel's peer ids and the link context.
+Runs inside a classical channel (libp2p Noise XX, WireGuard, WARP) and adds
+X-Wing key establishment, so traffic recorded today cannot be decrypted later
+with a quantum computer. The X-Wing exchange is unauthenticated, so every
+binding states how the peers are authenticated (`LinkAuth`, required): by the
+outer channel (it authenticated both peer ids), or by a 32-byte pairing secret
+both sides hold from an out-of-band step, mixed into every key. A link nobody
+has authenticated yet (pairing) must use the pairing secret; with
+`OuterChannel` there, a machine in the middle reads everything.
 
 | Message | Bytes |
 |---|---|
@@ -162,7 +166,12 @@ channel; this layer binds the outer channel's peer ids and the link context.
 - `T = SHA-256("citrate pq-inner v1 transcript" || msg1 || msg2)`.
 - Per direction (`0x01` dialer to listener, `0x02` listener to dialer):
   `k = HKDF-SHA-256(salt = T, ikm = ss, info = "citrate pq-inner v1" || lp(min id) || lp(max id) || lp(context) || dir)`,
-  where `lp` is a u32 BE length prefix and the two peer ids are sorted.
+  where `lp` is a u32 BE length prefix and the two peer ids are sorted
+  (`LinkAuth::OuterChannel`, the v1 schedule unchanged).
+- With `LinkAuth::PairingSecret(s)` (exactly 32 non-zero bytes):
+  `k = HKDF-SHA-256(salt = T, ikm = ss || s, info = "citrate pq-inner v1" || " psk" || lp(min id) || lp(max id) || lp(context) || dir)`.
+  A peer without `s`, or in the other mode, derives other keys and its first frame fails.
+  Never a short code as `s`: a six-digit code falls to an offline search after one intercepted frame.
 - Frame nonce `0x00000000 || counter (u64 BE)`, AAD `dir || epoch (u32 BE) || length header`.
 - Every 2^20 frames per direction: `k' = HKDF-SHA-256(salt = "", ikm = k, info = "citrate pq-inner v1 rekey" || dir)`, epoch + 1, counter 0.
 - Frames are strictly ordered; a dropped, replayed, reordered, reflected or
