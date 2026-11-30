@@ -240,16 +240,40 @@ mod signing {
             alg: PqSigAlg,
             rng: &mut impl CryptoRngCore,
         ) -> Result<(Self, Vec<u8>), PqcError> {
-            let len = match alg {
-                PqSigAlg::MlDsa65 => 32,
-                PqSigAlg::SlhDsaSha2_128s => 48,
-            };
-            let mut seed = Zeroizing::new(vec![0u8; len]);
+            let mut seed = Zeroizing::new(vec![0u8; seed_len(alg)]);
             rng.try_fill_bytes(seed.as_mut_slice())
                 .map_err(|_| PqcError::Rng)?;
             let key = PqSigningKey { alg, seed };
             let pk = key.public_key()?;
             Ok((key, pk))
+        }
+
+        /// The key for `alg` from its seed, as the key ceremony loads it back from its
+        /// offline copy; returns the key and its public key. ML-DSA-65: the 32-byte FIPS 204
+        /// key-generation seed (xi). SLH-DSA-SHA2-128s: SK.seed || SK.prf || PK.seed (FIPS 205
+        /// `slh_keygen_internal`), 48 bytes. Any other length is `InvalidLength`; an all-zero
+        /// seed (an unfilled buffer, never a ceremony key) is refused as `Policy`.
+        pub fn from_seed(alg: PqSigAlg, seed: &[u8]) -> Result<(Self, Vec<u8>), PqcError> {
+            if seed.len() != seed_len(alg) {
+                return Err(PqcError::InvalidLength);
+            }
+            // No early exit: every byte is read whatever the seed holds.
+            if seed.iter().fold(0u8, |acc, b| acc | b) == 0 {
+                return Err(PqcError::Policy("an all-zero PQ signing seed is refused"));
+            }
+            let key = PqSigningKey {
+                alg,
+                seed: Zeroizing::new(seed.to_vec()),
+            };
+            let pk = key.public_key()?;
+            Ok((key, pk))
+        }
+
+        /// A copy of the seed, wiped on drop, for the key ceremony's offline backup (the
+        /// same bytes [`PqSigningKey::from_seed`] takes). Release tooling only: never log it,
+        /// never put it in argv or the environment.
+        pub fn export_seed(&self) -> Zeroizing<Vec<u8>> {
+            Zeroizing::new(self.seed.to_vec())
         }
 
         /// The algorithm of this key.
@@ -310,6 +334,14 @@ mod signing {
                         .map_err(|_| PqcError::Policy("SLH-DSA signing failed"))
                 }
             }
+        }
+    }
+
+    /// Seed length per algorithm: ML-DSA-65 xi (32), SLH-DSA-128s three 16-byte seeds (48).
+    const fn seed_len(alg: PqSigAlg) -> usize {
+        match alg {
+            PqSigAlg::MlDsa65 => 32,
+            PqSigAlg::SlhDsaSha2_128s => 48,
         }
     }
 
