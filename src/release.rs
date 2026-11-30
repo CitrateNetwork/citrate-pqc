@@ -10,8 +10,15 @@
 //! feed entry: "pq": { "alg": "ml-dsa-65", "ed25519": b64(64), "sig": b64(3309), "sha512": hex(64) }
 //! ```
 //!
-//! The signature is a [`crate::sig::DualSignature`] (Ed25519 + ML-DSA-65) over `msg`, so a valid
-//! signature cannot be moved to another version, another platform or another artifact.
+//! Signed catalogs (the Component catalog and the Store catalog; the PQ half sits next to the
+//! catalog's detached minisign signature, frozen by `golden/release-catalog-v1.json`):
+//!
+//! ```text
+//! msg = "citrate-core/catalog-pq/v1" || 0x00 || lp(catalog name) || SHA-512(catalog bytes)
+//! ```
+//!
+//! Each signature is a [`crate::sig::DualSignature`] (Ed25519 + ML-DSA-65) over `msg`, so a valid
+//! signature cannot be moved to another version, platform, artifact or catalog.
 
 use crate::PqcError;
 
@@ -20,6 +27,16 @@ pub const UPDATE_DOMAIN: &[u8] = b"citrate-core/update-pq/v1";
 
 /// The `alg` value of a feed `pq` object (P-RELEASE: ML-DSA-65).
 pub const UPDATE_ALG: &str = "ml-dsa-65";
+
+/// Domain of the signed-catalog message (frozen once a catalog carries it).
+pub const CATALOG_DOMAIN: &[u8] = b"citrate-core/catalog-pq/v1";
+
+fn lp(m: &mut Vec<u8>, field: &[u8]) -> Result<(), PqcError> {
+    let len = u32::try_from(field.len()).map_err(|_| PqcError::InvalidLength)?;
+    m.extend_from_slice(&len.to_be_bytes());
+    m.extend_from_slice(field);
+    Ok(())
+}
 
 /// The message an update's dual signature covers. A field longer than `u32::MAX` bytes is
 /// `InvalidLength` (no length is ever truncated or saturated).
@@ -31,12 +48,24 @@ pub fn update_message(
     let mut m = Vec::with_capacity(UPDATE_DOMAIN.len() + 9 + version.len() + target.len() + 64);
     m.extend_from_slice(UPDATE_DOMAIN);
     m.push(0x00);
-    for field in [version.as_bytes(), target.as_bytes()] {
-        let len = u32::try_from(field.len()).map_err(|_| PqcError::InvalidLength)?;
-        m.extend_from_slice(&len.to_be_bytes());
-        m.extend_from_slice(field);
-    }
+    lp(&mut m, version.as_bytes())?;
+    lp(&mut m, target.as_bytes())?;
     m.extend_from_slice(artifact_sha512);
+    Ok(m)
+}
+
+/// The message a catalog's dual signature covers. `catalog` names which catalog (for example
+/// `"components"` or `"store"`), so a signature over one catalog never verifies as the other; an
+/// empty name is `Policy`, a name over `u32::MAX` bytes is `InvalidLength`.
+pub fn catalog_message(catalog: &str, catalog_sha512: &[u8; 64]) -> Result<Vec<u8>, PqcError> {
+    if catalog.is_empty() {
+        return Err(PqcError::Policy("a catalog signature names its catalog"));
+    }
+    let mut m = Vec::with_capacity(CATALOG_DOMAIN.len() + 5 + catalog.len() + 64);
+    m.extend_from_slice(CATALOG_DOMAIN);
+    m.push(0x00);
+    lp(&mut m, catalog.as_bytes())?;
+    m.extend_from_slice(catalog_sha512);
     Ok(m)
 }
 
@@ -58,5 +87,24 @@ pub fn sign_update(
         ));
     }
     let msg = update_message(version, target, artifact_sha512)?;
+    crate::sig::sign_dual(ed25519_seed, pq, &msg, rng)
+}
+
+/// Sign a catalog (release tooling only, `sign` feature): the dual signature over
+/// [`catalog_message`]. Another PQ algorithm than ML-DSA-65 is refused (P-RELEASE).
+#[cfg(feature = "sign")]
+pub fn sign_catalog(
+    ed25519_seed: &[u8; 32],
+    pq: &crate::sig::PqSigningKey,
+    catalog: &str,
+    catalog_sha512: &[u8; 64],
+    rng: &mut impl rand_core::CryptoRngCore,
+) -> Result<crate::sig::DualSignature, PqcError> {
+    if pq.alg() != crate::sig::PqSigAlg::MlDsa65 {
+        return Err(PqcError::Policy(
+            "catalogs are signed with ML-DSA-65 (P-RELEASE)",
+        ));
+    }
+    let msg = catalog_message(catalog, catalog_sha512)?;
     crate::sig::sign_dual(ed25519_seed, pq, &msg, rng)
 }

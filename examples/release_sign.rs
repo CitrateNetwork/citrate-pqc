@@ -8,6 +8,9 @@
 //! cargo run --example release-sign --features sign -- update --version <v> --target <t> \
 //!     --artifact <file> --ed-seed-file <file> --pq-seed-file <file>
 //!     prints the feed entry's "pq" object: {"alg","ed25519","sig","sha512"}
+//! cargo run --example release-sign --features sign -- catalog --name <components|store> \
+//!     --file <catalog.json> --ed-seed-file <file> --pq-seed-file <file>
+//!     prints the catalog's detached "pq" object: {"alg","ed25519","sig","sha512"}
 //! ```
 //! Seed files: a regular file (not a symlink), owner-only on Unix, exactly 32 bytes, non-zero.
 //! Seeds stay in `Zeroizing` buffers and are never printed. Production keys come only from the
@@ -169,7 +172,37 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
-        _ => Err("usage: release-sign keygen --alg <ed25519|ml-dsa-65> <new-seed-file> | update --version <v> --target <t> --artifact <file> --ed-seed-file <f> --pq-seed-file <f>".into()),
+        Some("catalog") => {
+            let name = flag(&args, "--name")?;
+            let sha512 = sha512_file(Path::new(flag(&args, "--file")?))?;
+            let ed = read_seed_file(Path::new(flag(&args, "--ed-seed-file")?))?;
+            let mut ed_seed = Zeroizing::new([0u8; SEED_LEN]);
+            ed_seed.copy_from_slice(&ed);
+            let pq_seed = read_seed_file(Path::new(flag(&args, "--pq-seed-file")?))?;
+            let (pq, pq_pk) = PqSigningKey::from_seed(PqSigAlg::MlDsa65, &pq_seed)
+                .map_err(|e| format!("the PQ seed is refused: {e:?}"))?;
+            let d = release::sign_catalog(&ed_seed, &pq, name, &sha512, &mut OsRng)
+                .map_err(|e| format!("signing failed: {e:?}"))?;
+            let msg = release::catalog_message(name, &sha512)
+                .map_err(|e| format!("message: {e:?}"))?;
+            sig::verify_dual(
+                DualPolicy::RequireBoth,
+                &msg,
+                &d,
+                &sig::ed25519_public_key(&ed_seed),
+                Some(&pq_pk),
+            )
+            .map_err(|_| "the new signature does not verify; nothing printed".to_string())?;
+            let b64 = base64::engine::general_purpose::STANDARD;
+            println!(
+                "{{\"alg\":\"{UPDATE_ALG}\",\"ed25519\":\"{}\",\"sig\":\"{}\",\"sha512\":\"{}\"}}",
+                b64.encode(d.classical_ed25519),
+                b64.encode(&d.pq),
+                hex::encode(sha512)
+            );
+            Ok(())
+        }
+        _ => Err("usage: release-sign keygen --alg <ed25519|ml-dsa-65> <new-seed-file> | update --version <v> --target <t> --artifact <file> --ed-seed-file <f> --pq-seed-file <f> | catalog --name <n> --file <f> --ed-seed-file <f> --pq-seed-file <f>".into()),
     }
 }
 
