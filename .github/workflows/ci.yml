@@ -133,7 +133,10 @@ jobs:
           toolchain: 1.96.0
       - name: Tool versions (the FIPS module build needs Go, Perl and CMake)
         shell: bash
-        run: go version; perl -v | head -2; cmake --version | head -1
+        run: go version || true; perl -v | head -2; cmake --version | head -1
+      - name: Go (macOS runners do not ship it)
+        if: runner.os == 'macOS'
+        run: brew install go
       - name: NASM (Windows FIPS build)
         if: runner.os == 'Windows'
         run: choco install nasm -y --no-progress
