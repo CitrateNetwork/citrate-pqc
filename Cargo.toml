@@ -8,7 +8,7 @@ description = "Citrate post-quantum cryptography: X-Wing KEM, CPE-1 and CPS-1 fo
 repository = "https://github.com/CitrateNetwork/citrate-pqc"
 publish = false
 # Vendored test vectors and the TypeScript twin (ts/) are not part of the library.
-exclude = ["vectors/**", "ts/**"]
+exclude = ["vectors/**", "ts/**", "fips-spike/**"]
 
 [features]
 default = []
