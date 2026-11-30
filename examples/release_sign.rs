@@ -30,8 +30,18 @@ use zeroize::Zeroizing;
 
 const SEED_LEN: usize = 32;
 
+/// Seed files rely on owner-only Unix modes; elsewhere (Windows ACLs) the tool refuses to run.
+fn owner_only_platform() -> Result<(), String> {
+    if cfg!(unix) {
+        Ok(())
+    } else {
+        Err("seed files need owner-only Unix modes: run this tool on macOS or Linux".into())
+    }
+}
+
 fn write_new_owner_only(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
+    owner_only_platform()?;
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -45,12 +55,17 @@ fn write_new_owner_only(path: &Path, bytes: &[u8]) -> Result<(), String> {
             e.kind()
         )
     })?;
-    f.write_all(bytes)
-        .and_then(|()| f.sync_all())
-        .map_err(|e| format!("the seed file cannot be written: {}", e.kind()))
+    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+        // A partial seed file would block a retry (and loading refuses it): remove it.
+        drop(f);
+        let _ = std::fs::remove_file(path);
+        return Err(format!("the seed file cannot be written: {}", e.kind()));
+    }
+    Ok(())
 }
 
 fn read_seed_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
+    owner_only_platform()?;
     let link = std::fs::symlink_metadata(path)
         .map_err(|e| format!("{}: cannot be read: {}", path.display(), e.kind()))?;
     if !link.file_type().is_file() {
