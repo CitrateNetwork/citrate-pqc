@@ -9,7 +9,9 @@
 //! machine in the middle without it ends up with different keys and the first frame fails.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic, missing_docs)]
 
-use citrate_pqc::channel::{self, ChannelBinding, ClientHandshake, LinkAuth, PairingSecret, Session};
+use citrate_pqc::channel::{
+    self, ChannelBinding, ClientHandshake, LinkAuth, PairingSecret, Session,
+};
 use citrate_pqc::PqcError;
 use rand_core::{OsRng, RngCore};
 
@@ -50,9 +52,13 @@ fn mitm(alice_auth: LinkAuth, bob_auth: LinkAuth, mallory_auth: LinkAuth) -> (bo
         &bind(b"alice", b"bob", mallory_auth),
         &bind(b"bob", b"alice", bob_auth),
     );
-    let frame = alice.seal_frame(b"pairing request: my machine key").unwrap();
+    let frame = alice
+        .seal_frame(b"pairing request: my machine key")
+        .unwrap();
     let read = m_to_alice.open_frame(&frame).is_ok();
-    let forged = m_to_bob.seal_frame(b"pairing request: mallory's key").unwrap();
+    let forged = m_to_bob
+        .seal_frame(b"pairing request: mallory's key")
+        .unwrap();
     let accepted = bob.open_frame(&forged).is_ok();
     (read, accepted)
 }
@@ -61,8 +67,15 @@ fn mitm(alice_auth: LinkAuth, bob_auth: LinkAuth, mallory_auth: LinkAuth) -> (bo
 /// in the middle everything. This is why a pairing link must not use it.
 #[test]
 fn mitm_wins_when_nothing_authenticates_the_link() {
-    let (read, accepted) = mitm(LinkAuth::OuterChannel, LinkAuth::OuterChannel, LinkAuth::OuterChannel);
-    assert!(read && accepted, "documents the attack the binding exists to stop");
+    let (read, accepted) = mitm(
+        LinkAuth::OuterChannel,
+        LinkAuth::OuterChannel,
+        LinkAuth::OuterChannel,
+    );
+    assert!(
+        read && accepted,
+        "documents the attack the binding exists to stop"
+    );
 }
 
 #[test]
@@ -119,7 +132,10 @@ fn pairing_secret_is_exactly_32_nonzero_bytes() {
             "len {len}"
         );
     }
-    assert!(matches!(PairingSecret::from_bytes(&[0u8; 32]), Err(PqcError::Policy(_))));
+    assert!(matches!(
+        PairingSecret::from_bytes(&[0u8; 32]),
+        Err(PqcError::Policy(_))
+    ));
     assert!(PairingSecret::from_bytes(&[7u8; 32]).is_ok());
 }
 

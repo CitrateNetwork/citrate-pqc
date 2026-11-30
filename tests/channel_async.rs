@@ -4,7 +4,7 @@
 
 mod pipe;
 
-use citrate_pqc::channel::{self, ChannelBinding, MAX_FRAME_PLAINTEXT};
+use citrate_pqc::channel::{self, ChannelBinding, LinkAuth, MAX_FRAME_PLAINTEXT};
 use futures::executor::block_on;
 use futures::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -15,6 +15,7 @@ fn b(local: &[u8], remote: &[u8]) -> ChannelBinding {
         local_id: local.to_vec(),
         remote_id: remote.to_vec(),
         context: CTX,
+        auth: LinkAuth::OuterChannel,
     }
 }
 
