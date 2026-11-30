@@ -100,6 +100,32 @@ class Coverage(unittest.TestCase):
             self.assertIn("kem::brand_new_api has no vector test", out, item)
             self.assertIn("L1", out, item)
 
+    def test_braces_in_literals_inside_a_cfg_test_item_do_not_hide_the_rest(self):
+        # Reviewer-H's probe @5feffa2: a brace inside a string or char literal of a skipped
+        # cfg(test) item must not keep the skip running (or end it) past the item.
+        for item in (
+            '#[cfg(test)]\n    const _S: &str = "{";\n',
+            '#[cfg(test)]\n    const _S: &str = "}";\n',
+            '#[cfg(test)]\n    const _J: &str = "{\\"a\\":";\n',
+            '#[cfg(test)]\n    const _R: &str = r#"{ "a": "#;\n',
+            '#[cfg(test)]\n    const _M: &str = "line one {\n    line two";\n',
+            "#[cfg(test)]\n    const _C: char = '{';\n",
+            "#[cfg(test)]\n    const _B: u8 = b'{';\n",
+            '#[cfg(test)]\n    fn helper() -> &\'static str {\n        "{"\n    }\n',
+            '#[cfg(test)]\n    fn helper<\'a>(x: &\'a str) -> &\'a str {\n        x /* { */\n    }\n',
+            '#[cfg(test)]\n    mod t {\n        const J: &str = "}}}";\n        fn f() {}\n    }\n',
+        ):
+            src = KEM + "\n    " + item + "    pub fn brand_new_api(key: &[u8], other: &[u8]) -> bool { key == other }\n"
+            code, out = run(tree({"kem": src}, {"kat.rs": VECTOR_TEST, "props.rs": PROP_TEST}))
+            self.assertEqual(code, 1, item + out)
+            self.assertIn("kem::brand_new_api has no vector test", out, item)
+            self.assertIn("L1", out, item)
+
+    def test_pub_fn_text_inside_a_string_is_not_api(self):
+        src = KEM + '\n    const DOC: &str = "\n    pub fn not_api() {}\n    ";\n'
+        code, out = run(tree({"kem": src}, {"kat.rs": VECTOR_TEST, "props.rs": PROP_TEST}))
+        self.assertEqual(code, 0, out)
+
     def test_pub_mod_missing_from_the_list_fails(self):
         root = tree({"kem": KEM}, {"kat.rs": VECTOR_TEST, "props.rs": PROP_TEST})
         (root / "src" / "lib.rs").write_text("pub mod kem;\npub mod brand_new;\n#[cfg(feature = \"hazmat\")]\npub mod hazmat;\n")
