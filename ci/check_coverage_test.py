@@ -67,6 +67,13 @@ class Coverage(unittest.TestCase):
         self.assertIn("kem::encapsulate_v2 has no vector test", out)
         self.assertIn("kem::encapsulate_v2 has no property test", out)
 
+    def test_const_and_async_pub_fns_count_as_api(self):
+        src = KEM + "\n    pub const fn len_v2() -> usize { 1 }\n    pub async fn dial_v2() {}\n"
+        code, out = run(tree({"kem": src}, {"kat.rs": VECTOR_TEST, "props.rs": PROP_TEST}))
+        self.assertEqual(code, 1, out)
+        self.assertIn("kem::len_v2 has no vector test", out)
+        self.assertIn("kem::dial_v2 has no vector test", out)
+
     def test_vector_without_property_fails(self):
         code, out = run(tree({"kem": KEM}, {"kat.rs": VECTOR_TEST}))
         self.assertEqual(code, 1, out)

@@ -36,7 +36,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PUBLIC_MODULES = ["kem", "envelope", "sym", "sig", "channel", "channel_async"]
 KINDS = ("vector", "property")
 
-PUB_FN = re.compile(r"^(?P<indent>\s*)pub (?:async )?fn (?P<name>[a-z_][a-z0-9_]*)\b")
+PUB_FN = re.compile(r"^(?P<indent>\s*)pub (?:const )?(?:async )?(?:unsafe )?fn (?P<name>[a-z_][a-z0-9_]*)\b")
 IMPL = re.compile(r"^(?P<indent>\s*)impl(?:<[^>]*>)?\s+(?:[A-Za-z0-9_:<>, ]+\s+for\s+)?(?P<ty>[A-Z][A-Za-z0-9_]*)")
 
 

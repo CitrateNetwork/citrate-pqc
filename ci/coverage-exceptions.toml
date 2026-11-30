@@ -198,3 +198,23 @@ reason = "channel is provisional (P until L9-WP16 closes); its tests are determi
 fn = "channel_async::server"
 kind = "property"
 reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
+
+[[exception]]
+fn = "sig::PqSigAlg::public_key_len"
+kind = "vector"
+reason = "length constant of the algorithm code; the ACVP and Wycheproof sig vectors pin the same lengths below this API. Part 2's dual-signature golden checks it by name."
+
+[[exception]]
+fn = "sig::PqSigAlg::public_key_len"
+kind = "property"
+reason = "a const lookup with two arms; nothing for a property to vary. Part 2 decides between a named property and a permanent row."
+
+[[exception]]
+fn = "sig::PqSigAlg::signature_len"
+kind = "vector"
+reason = "length constant of the algorithm code; the ACVP and Wycheproof sig vectors pin the same lengths below this API. Part 2's dual-signature golden checks it by name."
+
+[[exception]]
+fn = "sig::PqSigAlg::signature_len"
+kind = "property"
+reason = "a const lookup with two arms; nothing for a property to vary. Part 2 decides between a named property and a permanent row."
