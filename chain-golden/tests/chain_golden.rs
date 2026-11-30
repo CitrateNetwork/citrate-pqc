@@ -120,8 +120,9 @@ fn at_rest_v2_value_is_bound_to_its_location() {
         c.open_value(cf, &other_rk, &sealed).is_err(),
         "other record key"
     );
+    let other_cf = if cf == "state" { "blocks" } else { "state" };
     assert!(
-        c.open_value("state", &rk, &sealed).is_err() || cf == "state",
+        c.open_value(other_cf, &rk, &sealed).is_err(),
         "other column family"
     );
     let mut flipped = sealed.clone();
