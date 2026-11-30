@@ -55,41 +55,6 @@ kind = "property"
 reason = "accessor or constructor exercised inside the vector tests through the value it wraps; the name check cannot see the type there. Part 2 adds a named round-trip property."
 
 [[exception]]
-fn = "sig::PqSigningKey::generate"
-kind = "vector"
-reason = "ML-DSA-65 and SLH-DSA are vector-tested below this API (sig_kat.rs, sig_wycheproof.rs, through hazmat); a committed dual-signature golden that verify_dual must accept is part 2."
-
-[[exception]]
-fn = "sig::PqSigningKey::alg"
-kind = "vector"
-reason = "ML-DSA-65 and SLH-DSA are vector-tested below this API (sig_kat.rs, sig_wycheproof.rs, through hazmat); a committed dual-signature golden that verify_dual must accept is part 2."
-
-[[exception]]
-fn = "sig::PqSigningKey::alg"
-kind = "property"
-reason = "PqSigningKey accessor; covered through sign_dual/verify_dual properties without naming the type. Part 2 names it in the dual-signature golden test."
-
-[[exception]]
-fn = "sig::PqSigningKey::public_key"
-kind = "vector"
-reason = "ML-DSA-65 and SLH-DSA are vector-tested below this API (sig_kat.rs, sig_wycheproof.rs, through hazmat); a committed dual-signature golden that verify_dual must accept is part 2."
-
-[[exception]]
-fn = "sig::PqSigningKey::public_key"
-kind = "property"
-reason = "PqSigningKey accessor; covered through sign_dual/verify_dual properties without naming the type. Part 2 names it in the dual-signature golden test."
-
-[[exception]]
-fn = "sig::ed25519_public_key"
-kind = "vector"
-reason = "ML-DSA-65 and SLH-DSA are vector-tested below this API (sig_kat.rs, sig_wycheproof.rs, through hazmat); a committed dual-signature golden that verify_dual must accept is part 2."
-
-[[exception]]
-fn = "sig::sign_dual"
-kind = "vector"
-reason = "ML-DSA-65 and SLH-DSA are vector-tested below this API (sig_kat.rs, sig_wycheproof.rs, through hazmat); a committed dual-signature golden that verify_dual must accept is part 2."
-
-[[exception]]
 fn = "channel::Session::seal_frame"
 kind = "vector"
 reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."

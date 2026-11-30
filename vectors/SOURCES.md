@@ -21,6 +21,8 @@ table in the same commit.
 | `acvp/encapDecap-ML-KEM-768.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-KEM-encapDecap-FIPS203/internalProjection.json` | `a556952ce869bb89c3a3196a701dad89647c193a34c86eafb61a9d710d5b810f` | `507183d87e1fef5bb1694822b923c92eaffd4b18d98e9ecff65fd0c8ae174434` (subset) |
 | `acvp/sigVer-ML-DSA-65.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json` | `47cdd6314c7f746d02421ffcba89d4dbc7bb875ac49e07a029fdfc26fba55437` | `83b021e7f127236d6eacfd7e77f004d713366954cd10a67caf160c68f7a0c1b5` (subset) |
 | `acvp/sigVer-SLH-DSA-SHA2-128s.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/SLH-DSA-sigVer-FIPS205/internalProjection.json` | `a013fc2104f4ed4799d96d51141f65b965969b2cf10646626a021b6d456ce792` | `c91107e562826149c0822b976c62093cef9966d5598387c5c40313a99c093031` (subset) |
+| `acvp/keyGen-ML-DSA-65.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/ML-DSA-keyGen-FIPS204/internalProjection.json` | `e67ee6540d40e11506c3c4e3b1f79fc1cefcd49820db99fc61f87cc8ba463baf` | `95519abb48cdf0635e733974bd3e45f534bafefb9ac3cdd27f06a6e8252423ed` (subset) |
+| `acvp/keyGen-SLH-DSA-SHA2-128s.json` | https://github.com/usnistgov/ACVP-Server | `975de31eb83d87039ec88934fdc47d8c312b892d` | `gen-val/json-files/SLH-DSA-keyGen-FIPS205/internalProjection.json` | `d7c53a1b6450087047b57aae83a5a51a0ac89ecdb23ebe071e83fbb69ae9d920` | `c19077a7212ceeaf25fe2075b9cd0b3035e52448519f8379224bd31cef3ea98b` (subset) |
 | `wycheproof/ed25519_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/ed25519_test.json` | `ea80ffebac085e21cb9d3e903e7fa2b448d96702da5b31f061d0b83b430b74b3` | same (verbatim) |
 | `wycheproof/mldsa_65_verify_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/mldsa_65_verify_test.json` | `1ca235f61928421a173a171780beb00264ae9155dc33c52a11e1766cc7979034` | same (verbatim) |
 | `wycheproof/x25519_test.json` | https://github.com/C2SP/wycheproof | `65ca494727a52944c204441c860b039e6786b99b` | `testvectors_v1/x25519_test.json` | `35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d` | same (verbatim) |
@@ -60,6 +62,20 @@ import json
 v = json.load(open(src))
 v["testGroups"] = [g for g in v["testGroups"] if g["parameterSet"] == ps
                    and g.get("signatureInterface") == "external" and g.get("preHash") == "pure"]
+json.dump(v, open(dst, "w"), indent=1); open(dst, "a").write("\n")
+```
+
+with `ps` = `ML-DSA-65` and `SLH-DSA-SHA2-128s`.
+
+## Subset command (ACVP keyGen, L9-WP18 part 3a)
+
+The ML-DSA and SLH-DSA keyGen files carry every parameter set. The vendored files
+keep only the groups this crate signs with, every field otherwise unchanged:
+
+```python
+import json
+v = json.load(open(src))
+v["testGroups"] = [g for g in v["testGroups"] if g["parameterSet"] == ps]
 json.dump(v, open(dst, "w"), indent=1); open(dst, "a").write("\n")
 ```
 
