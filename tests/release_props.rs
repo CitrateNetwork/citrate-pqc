@@ -52,3 +52,36 @@ proptest! {
         prop_assert!(sig::verify_dual(DualPolicy::RequireBoth, &bad, &d, &ed_pk, Some(&pq_pk)).is_err());
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+
+    #[test]
+    fn prop_catalog_message_is_unambiguous_and_separate_from_updates(
+        a in "[a-z]{1,10}", b in "[a-z]{1,10}", sha in proptest::array::uniform32(any::<u8>()),
+    ) {
+        let mut digest = [0u8; 64];
+        digest[32..].copy_from_slice(&sha);
+        let ma = release::catalog_message(&a, &digest).unwrap();
+        prop_assert_eq!(ma == release::catalog_message(&b, &digest).unwrap(), a == b);
+        // Never equal to an update message (different domains).
+        prop_assert_ne!(ma, release::update_message(&a, &b, &digest).unwrap());
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 6, ..ProptestConfig::default() })]
+
+    #[test]
+    fn prop_sign_catalog_verifies_only_its_own_catalog(name in "[a-z]{3,10}") {
+        let ed_seed = [6u8; 32];
+        let (pq, pq_pk) = PqSigningKey::generate(PqSigAlg::MlDsa65, &mut OsRng).unwrap();
+        let digest = [7u8; 64];
+        let d = release::sign_catalog(&ed_seed, &pq, &name, &digest, &mut OsRng).unwrap();
+        let ed_pk = sig::ed25519_public_key(&ed_seed);
+        let msg = release::catalog_message(&name, &digest).unwrap();
+        prop_assert!(sig::verify_dual(DualPolicy::RequireBoth, &msg, &d, &ed_pk, Some(&pq_pk)).is_ok());
+        let other = release::catalog_message(&format!("{name}x"), &digest).unwrap();
+        prop_assert!(sig::verify_dual(DualPolicy::RequireBoth, &other, &d, &ed_pk, Some(&pq_pk)).is_err());
+    }
+}

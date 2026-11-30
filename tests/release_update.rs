@@ -121,3 +121,50 @@ fn sign_update_refuses_a_non_ml_dsa_key() {
     );
     assert!(matches!(r, Err(PqcError::Policy(_))));
 }
+
+#[test]
+fn golden_catalog_v1_is_frozen_and_binds_the_catalog_name() {
+    let g: serde_json::Value =
+        serde_json::from_str(&read_golden("release-catalog-v1.json")).unwrap();
+    let s = |k: &str| g[k].as_str().unwrap().to_string();
+    assert_eq!(
+        unhex(&s("domain")),
+        release::CATALOG_DOMAIN,
+        "the domain is frozen"
+    );
+    let bytes = unhex(&s("bytes"));
+    let sha512: [u8; 64] = unhex_n(&s("sha512"));
+    assert_eq!(<[u8; 64]>::from(Sha512::digest(&bytes)), sha512);
+    let msg = release::catalog_message(&s("catalog"), &sha512).unwrap();
+    assert_eq!(msg, unhex(&s("msg")));
+    let ed_pk: [u8; 32] = unhex_n(&s("ed25519_pk"));
+    let pq_pk = unhex(&s("ml_dsa_65_pk"));
+    let d = DualSignature {
+        classical_ed25519: unhex_n(&s("classical_ed25519")),
+        pq_alg: PqSigAlg::MlDsa65,
+        pq: unhex(&s("pq")),
+    };
+    sig::verify_dual(DualPolicy::RequireBoth, &msg, &d, &ed_pk, Some(&pq_pk)).unwrap();
+    // The same signature does not verify as the other catalog, or as an update.
+    let other = release::catalog_message("components", &sha512).unwrap();
+    assert!(sig::verify_dual(DualPolicy::RequireBoth, &other, &d, &ed_pk, Some(&pq_pk)).is_err());
+    let upd = release::update_message("store", "", &sha512).unwrap();
+    assert!(sig::verify_dual(DualPolicy::RequireBoth, &upd, &d, &ed_pk, Some(&pq_pk)).is_err());
+    // The golden keys are the fixed test seeds; a fresh sign_catalog verifies too.
+    let (pq, pk2) = PqSigningKey::from_seed(PqSigAlg::MlDsa65, &[0x44u8; 32]).unwrap();
+    assert_eq!(pk2, pq_pk);
+    assert_eq!(sig::ed25519_public_key(&[0x33u8; 32]), ed_pk);
+    let d2 = release::sign_catalog(&[0x33u8; 32], &pq, &s("catalog"), &sha512, &mut OsRng).unwrap();
+    sig::verify_dual(DualPolicy::RequireBoth, &msg, &d2, &ed_pk, Some(&pq_pk)).unwrap();
+}
+
+#[test]
+fn catalog_message_refuses_an_unnamed_catalog_and_sign_catalog_a_non_ml_dsa_key() {
+    assert!(matches!(
+        release::catalog_message("", &[0u8; 64]),
+        Err(PqcError::Policy(_))
+    ));
+    let (slh, _) = PqSigningKey::generate(PqSigAlg::SlhDsaSha2_128s, &mut OsRng).unwrap();
+    let r = release::sign_catalog(&[1u8; 32], &slh, "store", &[0u8; 64], &mut OsRng);
+    assert!(matches!(r, Err(PqcError::Policy(_))));
+}
