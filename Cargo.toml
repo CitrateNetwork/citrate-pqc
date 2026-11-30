@@ -7,8 +7,9 @@ license = "Apache-2.0"
 description = "Citrate post-quantum cryptography: X-Wing KEM, CPE-1 and CPS-1 formats per the federation crypto profile"
 repository = "https://github.com/CitrateNetwork/citrate-pqc"
 publish = false
-# Vendored test vectors and the TypeScript twin (ts/) are not part of the library.
-exclude = ["vectors/**", "ts/**"]
+# Vendored test vectors, the TypeScript twin (ts/) and the chain golden test crate
+# (chain-golden/, its goldens in golden/chain/) are not part of the library.
+exclude = ["vectors/**", "ts/**", "chain-golden/**", "golden/chain/**"]
 
 [features]
 default = []

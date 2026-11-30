@@ -11,6 +11,7 @@
 //!   decap-side: the recorded secret keys open the recorded blobs;
 //! - live: citrate-storage at the pin still WRITES both formats (its output opens
 //!   with the reference readers under the recorded keys).
+//!
 //! A chain pin bump that changes either format fails here before it ships.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic, missing_docs)]
 
