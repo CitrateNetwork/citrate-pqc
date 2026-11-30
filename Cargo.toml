@@ -76,7 +76,15 @@ slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"], optional = true }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize", "fast"], optional = true }
 zeroize = { version = "1.8.1", default-features = false, features = ["zeroize_derive", "alloc"] }
 
+[[example]]
+# L9-WP18 part 3c: the release signing tool (keygen for the ceremony, update feed signatures).
+name = "release-sign"
+path = "examples/release_sign.rs"
+required-features = ["sign"]
+
 [dev-dependencies]
+# base64 for the release-sign example's feed output (dev only; the library never encodes base64).
+base64 = "0.22"
 # Self dev-dependency: the integration tests drive the known-answer vectors
 # through the `hazmat` functions; consumers never see the feature.
 citrate-pqc = { path = ".", features = ["hazmat", "sign", "async"] }

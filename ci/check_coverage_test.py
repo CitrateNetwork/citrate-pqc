@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,11 @@ import textwrap
 import unittest
 
 CHECK = pathlib.Path(__file__).resolve().parent / "check_coverage.py"
-MODULES = ["kem", "envelope", "sym", "sig", "channel", "channel_async"]
+# The fixture mirrors the checker's module list, so adding a public module to the checker can never
+# leave the self-test building a tree without it (R4b on citrate-pqc#22).
+_LIST = re.search(r"PUBLIC_MODULES = \[([^\]]*)\]", CHECK.read_text())
+MODULES = [m.strip().strip('"') for m in _LIST.group(1).split(",")] if _LIST else []
+assert MODULES, "check_coverage.py must define PUBLIC_MODULES"
 
 
 def tree(src: dict[str, str], tests: dict[str, str], exceptions: str = "") -> pathlib.Path:

@@ -33,7 +33,7 @@ import sys
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PUBLIC_MODULES = ["kem", "envelope", "sym", "sig", "channel", "channel_async"]
+PUBLIC_MODULES = ["kem", "envelope", "sym", "sig", "release", "channel", "channel_async"]
 KINDS = ("vector", "property")
 
 PUB_FN = re.compile(r"^(?P<indent>\s*)pub (?:const )?(?:async )?(?:unsafe )?fn (?P<name>[a-z_][a-z0-9_]*)\b")

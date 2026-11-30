@@ -28,6 +28,8 @@ pub mod channel;
 pub mod envelope;
 pub mod kem;
 #[cfg(feature = "sig")]
+pub mod release;
+#[cfg(feature = "sig")]
 pub mod sig;
 pub mod sym;
 
