@@ -1,0 +1,23 @@
+{
+  "context": "676f6c64656e3a6368616e6e656c2d7631",
+  "encap_rand": "22222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
+  "format": "citrate-pqc pq-inner channel v1 (/citrate/pq-inner/1.0.0)",
+  "ids": [
+    "alice (dialer)",
+    "bob (listener)"
+  ],
+  "keygen_rand": "1111111111111111111111111111111111111111111111111111111111111111",
+  "note": "known-answer transcript written once from fixed randomness by tests/channel_golden.rs; never regenerate",
+  "outer_channel": {
+    "frame_to_dialer": "0000002baf85b83ab4ed6855ef82b954bed18a98dd0d4166d5ef171ca8d54fd1be6271f12aef64be6f3d15d7a5aeef",
+    "frame_to_listener": "0000002b3a2d60726d46cd25f5262d411d1d19ddf573b62a1f21f0c0416b9915bb718bb67ba0fdd893977755112c4a",
+    "msg1_sha256": "5c82a9f21d06310588d75130ae0b35634be17e0642de859b72225b82cc988c6d",
+    "msg2_sha256": "7702e5f471b0e81b7594af596d36ba6fe8d9e15cbbaac52e8785112c23d1616c"
+  },
+  "pairing_secret": {
+    "frame_to_dialer": "0000002bd2d0ad19b4857c3a765c1be6e9d4c8dbfa3b6d46fe2867276e3552c27ef049e5b1ab6f992ae2cd5661feea",
+    "frame_to_listener": "0000002b8b26a27ecac7b46d2392627e285daeb086c89316220213e31d2ff428f05347c6ac59601c506218444b25da",
+    "msg1_sha256": "5c82a9f21d06310588d75130ae0b35634be17e0642de859b72225b82cc988c6d",
+    "msg2_sha256": "7702e5f471b0e81b7594af596d36ba6fe8d9e15cbbaac52e8785112c23d1616c"
+  }
+}
