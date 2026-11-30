@@ -123,3 +123,21 @@ fn golden_cps1_v1_opens() {
     let pt = sym::open_value(&k, &unhex(&g.aad), &unhex(&g.blob)).unwrap();
     assert_eq!(pt.as_slice(), unhex(&g.plaintext).as_slice());
 }
+
+/// L9-WP19 part 3 (first mutation run): `as_bytes` must return the key the value was built
+/// from. Without this, a mutant returning a constant key survived: nothing read the bytes back.
+#[test]
+fn as_bytes_returns_the_key_it_was_built_from() {
+    let raw: [u8; 32] = core::array::from_fn(|i| (i as u8) ^ 0x5a);
+    let k = SymKey::from_bytes(&raw).unwrap();
+    assert_eq!(k.as_bytes(), &raw);
+    // A key stored with as_bytes and loaded with from_bytes opens what the original sealed.
+    let reloaded = SymKey::from_bytes(k.as_bytes()).unwrap();
+    let ct = sym::seal_value(&k, b"cps1 aad", b"value").unwrap();
+    assert_eq!(
+        sym::open_value(&reloaded, b"cps1 aad", &ct)
+            .unwrap()
+            .as_slice(),
+        b"value"
+    );
+}
