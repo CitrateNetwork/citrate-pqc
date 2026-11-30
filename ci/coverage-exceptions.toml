@@ -60,11 +60,6 @@ kind = "property"
 reason = "accessor or constructor exercised inside the vector tests through the value it wraps; the name check cannot see the type there. Part 2 adds a named round-trip property."
 
 [[exception]]
-fn = "sig::verify_dual"
-kind = "vector"
-reason = "ML-DSA-65 and SLH-DSA are vector-tested below this API (sig_kat.rs, sig_wycheproof.rs, through hazmat); a committed dual-signature golden that verify_dual must accept is part 2."
-
-[[exception]]
 fn = "sig::PqSigningKey::generate"
 kind = "vector"
 reason = "ML-DSA-65 and SLH-DSA are vector-tested below this API (sig_kat.rs, sig_wycheproof.rs, through hazmat); a committed dual-signature golden that verify_dual must accept is part 2."
@@ -201,20 +196,10 @@ reason = "channel is provisional (P until L9-WP16 closes); its tests are determi
 
 [[exception]]
 fn = "sig::PqSigAlg::public_key_len"
-kind = "vector"
-reason = "length constant of the algorithm code; the ACVP and Wycheproof sig vectors pin the same lengths below this API. Part 2's dual-signature golden checks it by name."
-
-[[exception]]
-fn = "sig::PqSigAlg::public_key_len"
 kind = "property"
-reason = "a const lookup with two arms; nothing for a property to vary. Part 2 decides between a named property and a permanent row."
-
-[[exception]]
-fn = "sig::PqSigAlg::signature_len"
-kind = "vector"
-reason = "length constant of the algorithm code; the ACVP and Wycheproof sig vectors pin the same lengths below this API. Part 2's dual-signature golden checks it by name."
+reason = "a const lookup with two arms and nothing for a property to vary; permanent row. Both arms are checked by name against the frozen dual-signature golden (sig_golden.rs)."
 
 [[exception]]
 fn = "sig::PqSigAlg::signature_len"
 kind = "property"
-reason = "a const lookup with two arms; nothing for a property to vary. Part 2 decides between a named property and a permanent row."
+reason = "a const lookup with two arms and nothing for a property to vary; permanent row. Both arms are checked by name against the frozen dual-signature golden (sig_golden.rs)."
