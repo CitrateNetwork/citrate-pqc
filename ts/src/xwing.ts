@@ -59,22 +59,39 @@ interface Expanded {
 function expand(seed: Uint8Array): Expanded {
   len(seed, SECRET_KEY_LEN, "X-Wing seed");
   const e = createHash("shake256", { outputLength: 96 }).update(seed).digest();
+  // Fresh allocations (not Buffer.concat, which may use the shared pool) so every copy of the
+  // secret this module makes is wiped below.
+  const mDer = Buffer.alloc(MLKEM_PKCS8_SEED.length + 64);
+  MLKEM_PKCS8_SEED.copy(mDer);
+  e.copy(mDer, MLKEM_PKCS8_SEED.length, 0, 64);
+  const xDer = Buffer.alloc(X25519_PKCS8.length + 32);
+  X25519_PKCS8.copy(xDer);
+  e.copy(xDer, X25519_PKCS8.length, 64, 96);
   try {
-    const mlkem = createPrivateKey({
-      key: Buffer.concat([MLKEM_PKCS8_SEED, e.subarray(0, 64)]),
-      format: "der",
-      type: "pkcs8",
-    });
-    const xsk = createPrivateKey({
-      key: Buffer.concat([X25519_PKCS8, e.subarray(64, 96)]),
-      format: "der",
-      type: "pkcs8",
-    });
+    const mlkem = createPrivateKey({ key: mDer, format: "der", type: "pkcs8" });
+    const xsk = createPrivateKey({ key: xDer, format: "der", type: "pkcs8" });
     const pkM = createPublicKey(mlkem).export({ format: "raw-public" } as never) as Buffer;
     const pkX = createPublicKey(xsk).export({ format: "raw-public" } as never) as Buffer;
     return { mlkem, xsk, pk: Buffer.concat([pkM, pkX]) };
   } finally {
     e.fill(0);
+    mDer.fill(0);
+    xDer.fill(0);
+  }
+}
+
+/**
+ * X25519(sk, pk) with no contributory check, like x25519-dalek in the Rust crate: OpenSSL refuses
+ * an all-zero result (a low-order or equivalent point), and that case is the all-zero shared
+ * secret here, so the combiner and the AEAD then fail exactly as in Rust. Any other error is
+ * rethrown.
+ */
+function x25519(privateKey: KeyObject, publicKey: KeyObject): Buffer {
+  try {
+    return diffieHellman({ privateKey, publicKey });
+  } catch (e) {
+    if ((e as { code?: string }).code === "ERR_OSSL_FAILED_DURING_DERIVATION") return Buffer.alloc(32);
+    throw e;
   }
 }
 
@@ -113,7 +130,7 @@ export function encapsulate(pk: Uint8Array): { ciphertext: Buffer; sharedSecret:
   const { sharedKey: ssM, ciphertext: ctM } = mlkemEncapsulate(m) as { sharedKey: Buffer; ciphertext: Buffer };
   const eph = generateKeyPairSync("x25519");
   const ctX = createPublicKey(eph.privateKey).export({ format: "raw-public" } as never) as Buffer;
-  const ssX = diffieHellman({ privateKey: eph.privateKey, publicKey: x });
+  const ssX = x25519(eph.privateKey, x);
   try {
     return { ciphertext: Buffer.concat([ctM, ctX]), sharedSecret: combine(ssM, ssX, ctX, pkX) };
   } finally {
@@ -135,7 +152,7 @@ export function decapsulate(seed: Uint8Array, ct: Uint8Array): Buffer {
     throw new PqcError("InvalidLength", "X-Wing ciphertext does not parse");
   }
   const ssM = mlkemDecapsulate(mlkem, c.subarray(0, MLKEM_CT_LEN)) as Buffer;
-  const ssX = diffieHellman({ privateKey: xsk, publicKey: xpub });
+  const ssX = x25519(xsk, xpub);
   try {
     return combine(ssM, ssX, ctX, pk.subarray(MLKEM_EK_LEN));
   } finally {
