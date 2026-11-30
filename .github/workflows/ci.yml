@@ -109,3 +109,47 @@ jobs:
       - name: node --test
         working-directory: ts
         run: node --version && node --test test/*.test.ts
+
+  # L9-WP22 spike (owner decision Q3, FIPS 140-3): builds the TLS stack Core ships (rustls 0.23.46
+  # on aws-lc-rs) with `fips` on every app platform and runs fips_build_reports_fips_mode. It
+  # records build time and the size of the FIPS static library. Evidence for a decision only: no
+  # "FIPS validated" claim follows from a green job (see the WP22 result for the certificate
+  # conditions). fips-spike/ is its own workspace and lockfile.
+  fips-spike:
+    name: fips-spike (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Rust (rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.96.0
+      - name: Tool versions (the FIPS module build needs Go, Perl and CMake)
+        shell: bash
+        run: go version || true; perl -v | head -2; cmake --version | head -1
+      - name: Go (macOS runners do not ship it)
+        if: runner.os == 'macOS'
+        run: brew install go
+      - name: NASM (Windows FIPS build)
+        if: runner.os == 'Windows'
+        run: choco install nasm -y --no-progress
+      - name: cargo test --release (fips)
+        working-directory: fips-spike
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export PATH="/c/Program Files/NASM:$PATH"; fi
+          start=$(date +%s)
+          cargo test --locked --release -- --nocapture
+          echo "build+test seconds: $(( $(date +%s) - start ))" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Size of the FIPS module library
+        if: always()
+        working-directory: fips-spike
+        shell: bash
+        run: find target/release -iname '*aws_lc_fips*' \( -name '*.a' -o -name '*.lib' -o -name '*.rlib' \) -exec ls -l {} \; | tee -a "$GITHUB_STEP_SUMMARY"

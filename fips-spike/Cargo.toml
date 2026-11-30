@@ -1,0 +1,18 @@
+[package]
+name = "citrate-pqc-fips-spike"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.96.0"
+license = "Apache-2.0"
+publish = false
+description = "L9-WP22 spike: does the TLS stack Core ships (rustls 0.23.46 on aws-lc-rs) build and run in FIPS mode on every app platform"
+
+# Its own workspace and lockfile: the spike never changes citrate-pqc's or Core's dependency graph.
+[workspace]
+
+[dependencies]
+# The versions Core's Cargo.lock carries after L9-WP07 (core #1277): rustls 0.23.46, aws-lc-rs 1.19.
+# `fips` swaps aws-lc-sys for aws-lc-fips-sys (the AWS-LC FIPS module, built from source; needs Go,
+# Perl and CMake).
+rustls = { version = "=0.23.46", default-features = false, features = ["fips", "std", "logging"] }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["fips"] }
