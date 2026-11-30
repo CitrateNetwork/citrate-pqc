@@ -109,6 +109,18 @@ fn the_golden_keys_are_the_fixed_test_seeds() {
 }
 
 #[test]
+fn update_message_refuses_an_empty_version_or_target() {
+    assert!(matches!(
+        release::update_message("", "linux-x86_64", &[0u8; 64]),
+        Err(PqcError::Policy(_))
+    ));
+    assert!(matches!(
+        release::update_message("0.6.0", "", &[0u8; 64]),
+        Err(PqcError::Policy(_))
+    ));
+}
+
+#[test]
 fn sign_update_refuses_a_non_ml_dsa_key() {
     let (slh, _) = PqSigningKey::generate(PqSigAlg::SlhDsaSha2_128s, &mut OsRng).unwrap();
     let r = release::sign_update(
@@ -148,7 +160,7 @@ fn golden_catalog_v1_is_frozen_and_binds_the_catalog_name() {
     // The same signature does not verify as the other catalog, or as an update.
     let other = release::catalog_message("components", &sha512).unwrap();
     assert!(sig::verify_dual(DualPolicy::RequireBoth, &other, &d, &ed_pk, Some(&pq_pk)).is_err());
-    let upd = release::update_message("store", "", &sha512).unwrap();
+    let upd = release::update_message("store", "catalog", &sha512).unwrap();
     assert!(sig::verify_dual(DualPolicy::RequireBoth, &upd, &d, &ed_pk, Some(&pq_pk)).is_err());
     // The golden keys are the fixed test seeds; a fresh sign_catalog verifies too.
     let (pq, pk2) = PqSigningKey::from_seed(PqSigAlg::MlDsa65, &[0x44u8; 32]).unwrap();

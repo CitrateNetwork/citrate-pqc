@@ -14,13 +14,14 @@ proptest! {
 
     #[test]
     fn prop_update_message_is_unambiguous(
-        a in "[a-z0-9.\\-]{0,12}", b in "[a-z0-9.\\-]{0,12}", split in 0usize..13,
+        a in "[a-z0-9.\\-]{1,12}", b in "[a-z0-9.\\-]{1,12}", split in 1usize..24,
         sha in proptest::array::uniform32(any::<u8>()),
     ) {
         let mut digest = [0u8; 64];
         digest[..32].copy_from_slice(&sha);
         let joined = format!("{a}{b}");
-        let k = split.min(joined.len());
+        // Every split keeps both fields non-empty (empty fields are refused, tested below).
+        let k = split.clamp(1, joined.len() - 1);
         let (v2, t2) = joined.split_at(k);
         let m1 = release::update_message(&a, &b, &digest).unwrap();
         let m2 = release::update_message(v2, t2, &digest).unwrap();

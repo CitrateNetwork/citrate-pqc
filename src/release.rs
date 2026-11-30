@@ -38,13 +38,19 @@ fn lp(m: &mut Vec<u8>, field: &[u8]) -> Result<(), PqcError> {
     Ok(())
 }
 
-/// The message an update's dual signature covers. A field longer than `u32::MAX` bytes is
-/// `InvalidLength` (no length is ever truncated or saturated).
+/// The message an update's dual signature covers. An empty version or target is `Policy` (a feed
+/// entry always names both); a field longer than `u32::MAX` bytes is `InvalidLength` (no length is
+/// ever truncated or saturated).
 pub fn update_message(
     version: &str,
     target: &str,
     artifact_sha512: &[u8; 64],
 ) -> Result<Vec<u8>, PqcError> {
+    if version.is_empty() || target.is_empty() {
+        return Err(PqcError::Policy(
+            "an update signature names its version and target",
+        ));
+    }
     let mut m = Vec::with_capacity(UPDATE_DOMAIN.len() + 9 + version.len() + target.len() + 64);
     m.extend_from_slice(UPDATE_DOMAIN);
     m.push(0x00);
