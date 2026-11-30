@@ -1,0 +1,9 @@
+# L9-WP19 part 3: mutation score floors (percent, one decimal) for citrate-pqc. Only rises:
+# ci/check_mutation_floor.py --ratchet fails a PR that lowers a floor, removes a group or deletes
+# this file. Recorded from workflow_dispatch run 46393030731 at 79f0c81c (cargo-mutants 27.1.0,
+# 121 mutants in 9 min: envelope 30/30, sym 16/17, verify_dual 8/8). The one sym survivor is the
+# SymKey Drop wipe, which no test can observe; it stays below 100 on purpose.
+[floor]
+envelope = 100.0
+sym = 94.1
+verify_dual = 100.0
