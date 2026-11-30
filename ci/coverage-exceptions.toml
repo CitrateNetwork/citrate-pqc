@@ -5,31 +5,6 @@
 # created: 2026-11-30 | branch: feat/v60-l9-wp19-crypto-assurance | author: Larry Klosowski | status: active
 
 [[exception]]
-fn = "kem::SharedSecret::as_bytes"
-kind = "vector"
-reason = "accessor or constructor exercised inside the property tests through the value it wraps; the name check cannot see the type there. Part 2 adds a named round-trip property."
-
-[[exception]]
-fn = "channel::Session::seal_frame"
-kind = "vector"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::Session::open_frame"
-kind = "vector"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::Session::send_epoch"
-kind = "vector"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
-fn = "channel::Session::recv_epoch"
-kind = "vector"
-reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
-
-[[exception]]
 fn = "channel_async::client"
 kind = "vector"
 reason = "channel is provisional (P until L9-WP16 closes); its tests are deterministic transcripts and failure cases (channel.rs, channel_async.rs) with no vendored vector or proptest yet. A fixed-RNG transcript golden and frame properties are part 2."
