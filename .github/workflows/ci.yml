@@ -58,6 +58,23 @@ jobs:
       - name: Vendored vectors match vectors/SOURCES.md
         run: scripts/check-vectors.sh
 
+  assurance:
+    # L9-WP19 assurance ratchet, part 1: every public function has a vector test and a property
+    # test (or a reasoned row in ci/coverage-exceptions.toml, which only shrinks), and the
+    # crypto lint rules hold (no == on secret-named values, no derived Debug on secret types,
+    # no AES-GCM-SIV or BLAKE3 derive_key). Python standard library only.
+    name: assurance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Self-test of the check
+        run: python3 -m unittest ci/check_coverage_test.py
+      - name: Coverage and crypto lint
+        run: python3 ci/check_coverage.py --list
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-24.04

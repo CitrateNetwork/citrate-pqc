@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""L9-WP19 assurance ratchet, part 1: every public function of citrate-pqc has a vector test
+and a property test, and the crate source passes the crypto lint rules.
+
+    python3 ci/check_coverage.py            # exit 0 clean, 1 with one line per finding
+    python3 ci/check_coverage.py --list     # print the coverage table
+    python3 ci/check_coverage.py --root DIR # check another tree (the self-test uses this)
+
+Coverage. A public function is every `pub fn` / `pub async fn` (not `pub(crate)`) in the public
+modules (src/kem.rs, envelope.rs, sym.rs, sig.rs, channel.rs, channel_async.rs). `hazmat` is
+excluded: it is the test-only hook those vector tests drive (feature `hazmat`), not API.
+- A *vector test* is a file under tests/ that reads a vendored vector (`read_vector(`, see
+  vectors/SOURCES.md) or a committed golden format fixture (`read_golden(`, golden/).
+- A *property test* is a file under tests/ with a `proptest!` block.
+A function is covered by a file when the file names it: `module::name` or `Type::name` for an
+associated function, `.name(` in a file that also names `Type` for a method, or `name(` after a
+`use` of the module for a free function. This is a tripwire over names, not a proof of what the
+test asserts; review still reads the tests. A function with no vector or property test anywhere
+fails, unless ci/coverage-exceptions.toml lists it for that kind with a reason.
+
+Lint (each rule names the line):
+- L1  no `==` / `!=` on a value named like a secret, tag, key, MAC or shared secret (use
+      `subtle::ConstantTimeEq`);
+- L2  no `#[derive(Debug)]` on a type whose name contains Secret, Key or Seed (other than a
+      Public* type): such a type gets a hand-written Debug that redacts the bytes;
+- L3  no `aes_gcm_siv` and no `blake3::derive_key` (federation profile P-AEAD, P-KDF).
+"""
+from __future__ import annotations
+
+import pathlib
+import re
+import sys
+import tomllib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PUBLIC_MODULES = ["kem", "envelope", "sym", "sig", "channel", "channel_async"]
+KINDS = ("vector", "property")
+
+PUB_FN = re.compile(r"^(?P<indent>\s*)pub (?:async )?fn (?P<name>[a-z_][a-z0-9_]*)\b")
+IMPL = re.compile(r"^(?P<indent>\s*)impl(?:<[^>]*>)?\s+(?:[A-Za-z0-9_:<>, ]+\s+for\s+)?(?P<ty>[A-Z][A-Za-z0-9_]*)")
+
+
+def strip_comment(line: str) -> str:
+    """The line without a trailing `//` comment (string literals with // are rare in src)."""
+    i = line.find("//")
+    return line if i < 0 else line[:i]
+
+
+def public_fns(module: str) -> list[tuple[str, str | None, int]]:
+    """(name, impl type or None, line) for each public fn of src/<module>.rs."""
+    path = ROOT / "src" / f"{module}.rs"
+    out: list[tuple[str, str | None, int]] = []
+    impl_stack: list[tuple[int, str]] = []  # (indent, type)
+    in_test = False
+    for n, raw in enumerate(path.read_text().splitlines(), 1):
+        line = strip_comment(raw)
+        if re.match(r"^\s*#\[cfg\(test\)\]", line):
+            in_test = True
+        if in_test:
+            continue
+        m = IMPL.match(line)
+        if m and line.rstrip().endswith("{"):
+            impl_stack.append((len(m.group("indent")), m.group("ty")))
+            continue
+        if impl_stack and re.match(r"^\s*\}\s*$", line):
+            indent = len(line) - len(line.lstrip())
+            if indent == impl_stack[-1][0]:
+                impl_stack.pop()
+            continue
+        m = PUB_FN.match(line)
+        if m:
+            ty = impl_stack[-1][1] if impl_stack and len(m.group("indent")) > impl_stack[-1][0] else None
+            out.append((m.group("name"), ty, n))
+    return out
+
+
+def test_files() -> dict[str, list[tuple[pathlib.Path, str]]]:
+    files: dict[str, list[tuple[pathlib.Path, str]]] = {k: [] for k in KINDS}
+    for p in sorted((ROOT / "tests").rglob("*.rs")):
+        text = p.read_text()
+        if "read_vector(" in text or "read_golden(" in text:
+            if p.name != "mod.rs":
+                files["vector"].append((p, text))
+        if "proptest!" in text:
+            files["property"].append((p, text))
+    return files
+
+
+def names_fn(text: str, module: str, name: str, ty: str | None) -> bool:
+    if ty is not None:
+        if re.search(rf"\b{ty}::{name}\b", text):
+            return True
+        return bool(re.search(rf"\b{ty}\b", text) and re.search(rf"\.{name}\s*\(", text))
+    if re.search(rf"\b{module}::{name}\b", text):
+        return True
+    imported = re.search(rf"\buse\s+citrate_pqc::(?:\{{[^}}]*\b{module}\b[^}}]*\}}|{module}\b)", text)
+    return bool(imported and re.search(rf"(?<![.\w]){name}\s*\(", text))
+
+
+def load_exceptions() -> dict[tuple[str, str], str]:
+    path = ROOT / "ci" / "coverage-exceptions.toml"
+    if not path.exists():
+        return {}
+    data = tomllib.loads(path.read_text())
+    out: dict[tuple[str, str], str] = {}
+    for row in data.get("exception", []):
+        fn, kind, reason = row.get("fn", ""), row.get("kind", ""), row.get("reason", "").strip()
+        if kind not in KINDS or not fn or len(reason) < 20:
+            sys.exit(f"coverage-exceptions.toml: bad row {row!r} (fn, kind vector|property, reason >= 20 chars)")
+        out[(fn, kind)] = reason
+    return out
+
+
+def coverage(list_table: bool) -> tuple[list[str], int]:
+    files = test_files()
+    exceptions = load_exceptions()
+    used: set[tuple[str, str]] = set()
+    findings: list[str] = []
+    for module in PUBLIC_MODULES:
+        for name, ty, line in public_fns(module):
+            fq = f"{module}::{ty + '::' if ty else ''}{name}"
+            row = []
+            for kind in KINDS:
+                hits = [p.name for p, t in files[kind] if names_fn(t, module, name, ty)]
+                if hits:
+                    row.append(f"{kind}={','.join(hits)}")
+                elif (fq, kind) in exceptions:
+                    used.add((fq, kind))
+                    row.append(f"{kind}=EXCEPTION")
+                else:
+                    row.append(f"{kind}=MISSING")
+                    findings.append(f"src/{module}.rs:{line}: {fq} has no {kind} test")
+            if list_table:
+                print(f"{fq:48} {'  '.join(row)}")
+    for key in sorted(set(exceptions) - used):
+        findings.append(f"ci/coverage-exceptions.toml: stale exception {key[0]} ({key[1]}): it is covered now or no longer exists; remove the row")
+    return findings, len(used)
+
+
+# snake_case value names only: UPPER_CASE constants (REKEY_INTERVAL) and CamelCase types are not
+# secrets.
+SECRETISH = r"[a-z0-9_]*(?:secret|tag|mac|shared|ss|sk|seed|key|dek|kek)[a-z0-9_]*"
+L1 = re.compile(rf"(?:(?<![A-Za-z0-9_]){SECRETISH}\b(?:\.[a-z_]+\(\))*\s*[!=]=)|(?:[!=]=\s*&?(?<![A-Za-z0-9_]){SECRETISH}\b)")
+L1_OK = re.compile(r"\.len\(\)|_len\b|_LEN\b|\bkind\b|\balg\b|\bversion\b|\bver\b|\bNone\b|\bSome\b|\b\d+\b|\[\d+\]|::[A-Z]")
+
+
+def lint() -> list[str]:
+    findings: list[str] = []
+    for p in sorted((ROOT / "src").rglob("*.rs")):
+        rel = p.relative_to(ROOT)
+        lines = p.read_text().splitlines()
+        in_test = False
+        for n, raw in enumerate(lines, 1):
+            line = strip_comment(raw)
+            if re.match(r"^\s*#\[cfg\(test\)\]", line):
+                in_test = True
+            if in_test:
+                continue
+            if "aes_gcm_siv" in line or re.search(r"blake3::derive_key", line):
+                findings.append(f"{rel}:{n}: L3 aes_gcm_siv / blake3::derive_key is not written by new code (P-AEAD, P-KDF)")
+            if ("==" in line or "!=" in line) and L1.search(line) and not L1_OK.search(line):
+                findings.append(f"{rel}:{n}: L1 `==`/`!=` on a secret-named value; use subtle::ConstantTimeEq: {line.strip()}")
+            if re.match(r"^\s*#\[derive\([^)]*\bDebug\b", line):
+                for nxt in lines[n : n + 6]:
+                    m = re.match(r"^\s*pub(?:\([a-z]+\))?\s+(?:struct|enum)\s+([A-Za-z0-9_]+)", nxt)
+                    if m:
+                        if re.search(r"Secret|Key|Seed", m.group(1)) and not m.group(1).startswith("Public"):
+                            findings.append(f"{rel}:{n}: L2 #[derive(Debug)] on {m.group(1)}; write a redacting Debug impl")
+                        break
+    return findings
+
+
+def main(argv: list[str]) -> int:
+    global ROOT
+    if "--root" in argv:
+        ROOT = pathlib.Path(argv[argv.index("--root") + 1]).resolve()
+    list_table = "--list" in argv
+    cov, excepted = coverage(list_table)
+    findings = cov + lint()
+    for f in findings:
+        print(f)
+    if findings:
+        print(f"check_coverage: {len(findings)} finding(s)", file=sys.stderr)
+        return 1
+    print(
+        "check_coverage: every public function has a vector and a property test, "
+        f"except {excepted} listed in ci/coverage-exceptions.toml; lint clean"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
