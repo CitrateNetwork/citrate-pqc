@@ -11,7 +11,9 @@
 
 mod common;
 
-use citrate_pqc::channel::{self, ChannelBinding, ClientHandshake, LinkAuth, PairingSecret};
+use citrate_pqc::channel::{
+    self, ChannelBinding, ClientHandshake, LinkAuth, PairingSecret, Session,
+};
 use common::{read_golden, unhex, FixedRng};
 use sha2::{Digest, Sha256};
 
@@ -54,13 +56,24 @@ fn run(psk: bool) -> ([u8; 32], [u8; 32], Vec<u8>, Vec<u8>) {
     let (hs, msg1) = ClientHandshake::start(&mut r1).unwrap();
     assert!(r1.exhausted());
     let mut r2 = FixedRng::new(&ENCAP_RAND);
-    let (msg2, mut listener) = channel::server_respond(&bl, &msg1, &mut r2).unwrap();
+    let (msg2, mut listener): (Vec<u8>, Session) =
+        channel::server_respond(&bl, &msg1, &mut r2).unwrap();
     assert!(r2.exhausted());
-    let mut dialer = hs.finish(&bd, &msg2).unwrap();
+    let mut dialer: Session = hs.finish(&bd, &msg2).unwrap();
     let f1 = dialer.seal_frame(TO_LISTENER).unwrap();
     assert_eq!(listener.open_frame(&f1).unwrap().as_slice(), TO_LISTENER);
     let f2 = listener.seal_frame(TO_DIALER).unwrap();
     assert_eq!(dialer.open_frame(&f2).unwrap().as_slice(), TO_DIALER);
+    // One frame each way stays in key epoch 0 on both Session ends (rekey is every 2^20 frames).
+    assert_eq!(
+        (
+            dialer.send_epoch(),
+            dialer.recv_epoch(),
+            listener.send_epoch(),
+            listener.recv_epoch()
+        ),
+        (0, 0, 0, 0)
+    );
     let hdr: [u8; channel::FRAME_HEADER_LEN] = f1[..channel::FRAME_HEADER_LEN].try_into().unwrap();
     assert_eq!(
         channel::frame_len(&hdr).unwrap(),

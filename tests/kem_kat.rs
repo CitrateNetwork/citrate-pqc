@@ -12,7 +12,7 @@
 mod common;
 
 use citrate_pqc::hazmat::mlkem768;
-use citrate_pqc::kem::{self, HybridPublicKey, HybridSecretKey, KemCiphertext};
+use citrate_pqc::kem::{self, HybridPublicKey, HybridSecretKey, KemCiphertext, SharedSecret};
 use citrate_pqc::PqcError;
 use common::{field, kv_records, read_vector, unhex, unhex_n, FixedRng};
 use serde::Deserialize;
@@ -77,7 +77,8 @@ fn xwing_draft_vectors_match() {
         // Decapsulation from the 32-byte secret key alone.
         let ct_parsed = KemCiphertext::from_bytes(&unhex(&v.ct)).unwrap();
         let sk_parsed = HybridSecretKey::from_bytes(&unhex(&v.sk)).unwrap();
-        let ss2 = kem::decapsulate(&sk_parsed, &ct_parsed).unwrap();
+        // The public decapsulation's SharedSecret::as_bytes is checked against the vector.
+        let ss2: SharedSecret = kem::decapsulate(&sk_parsed, &ct_parsed).unwrap();
         assert_eq!(
             ss2.as_bytes().as_slice(),
             unhex(&v.ss).as_slice(),
