@@ -276,3 +276,36 @@ fn golden_cpe1_v1_opens() {
     let pt = envelope::open(&sk, &d, &unhex(&g.aad), &blob).unwrap();
     assert_eq!(pt.as_slice(), unhex(&g.plaintext).as_slice());
 }
+
+/// Low-order and non-canonical X25519 points in ct_X (bytes 1104..1136): the X25519 half is
+/// computed with no contributory check, so the object fails as `Authentication`. The
+/// TypeScript twin pins the same result (`ts/test/interop.test.ts`), so the two never diverge.
+#[test]
+fn low_order_ct_x_is_authentication() {
+    let g: GoldenCpe1 = serde_json::from_str(&read_golden("cpe1-v1.json")).unwrap();
+    let (sk, _) = kem::from_seed(&unhex_n(&g.sk_seed));
+    let info: &'static [u8] = Box::leak(unhex(&g.hkdf_info).into_boxed_slice());
+    let d = Domain {
+        magic: unhex_n(&g.magic),
+        hkdf_info: info,
+    };
+    for p in [
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+        "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    ] {
+        let mut b = unhex(&g.blob);
+        b[16 + 1088..16 + 1120].copy_from_slice(&unhex(p));
+        assert!(
+            matches!(
+                envelope::open(&sk, &d, &unhex(&g.aad), &b),
+                Err(PqcError::Authentication)
+            ),
+            "{p}"
+        );
+    }
+}
