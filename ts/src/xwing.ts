@@ -50,6 +50,18 @@ function len(b: Uint8Array, n: number, what: string): void {
   if (b.length !== n) throw new PqcError("InvalidLength", `${what}: ${b.length} bytes, want ${n}`);
 }
 
+/**
+ * The raw public key bytes of `key`, from its SPKI DER (the prefix is checked), so the twin needs
+ * no `raw-public` export format (not in every Node release that has ML-KEM).
+ */
+function rawPublic(key: KeyObject, prefix: Buffer, n: number): Buffer {
+  const der = key.export({ format: "der", type: "spki" }) as Buffer;
+  if (der.length !== prefix.length + n || !der.subarray(0, prefix.length).equals(prefix)) {
+    throw new PqcError("InvalidLength", "unexpected public key encoding");
+  }
+  return Buffer.from(der.subarray(prefix.length));
+}
+
 interface Expanded {
   mlkem: KeyObject;
   xsk: KeyObject;
@@ -70,8 +82,8 @@ function expand(seed: Uint8Array): Expanded {
   try {
     const mlkem = createPrivateKey({ key: mDer, format: "der", type: "pkcs8" });
     const xsk = createPrivateKey({ key: xDer, format: "der", type: "pkcs8" });
-    const pkM = createPublicKey(mlkem).export({ format: "raw-public" } as never) as Buffer;
-    const pkX = createPublicKey(xsk).export({ format: "raw-public" } as never) as Buffer;
+    const pkM = rawPublic(createPublicKey(mlkem), MLKEM_SPKI, MLKEM_EK_LEN);
+    const pkX = rawPublic(createPublicKey(xsk), X25519_SPKI, 32);
     return { mlkem, xsk, pk: Buffer.concat([pkM, pkX]) };
   } finally {
     e.fill(0);
@@ -129,7 +141,7 @@ export function encapsulate(pk: Uint8Array): { ciphertext: Buffer; sharedSecret:
   const { m, x, pkX } = importPublic(pk);
   const { sharedKey: ssM, ciphertext: ctM } = mlkemEncapsulate(m) as { sharedKey: Buffer; ciphertext: Buffer };
   const eph = generateKeyPairSync("x25519");
-  const ctX = createPublicKey(eph.privateKey).export({ format: "raw-public" } as never) as Buffer;
+  const ctX = rawPublic(eph.publicKey, X25519_SPKI, 32);
   const ssX = x25519(eph.privateKey, x);
   try {
     return { ciphertext: Buffer.concat([ctM, ctX]), sharedSecret: combine(ssM, ssX, ctX, pkX) };
