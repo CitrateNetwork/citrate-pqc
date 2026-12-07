@@ -1,0 +1,58 @@
+# L9-WP17: publish the TypeScript twin @citratenetwork/pqc-envelope to GitHub Packages (npm),
+# private to the CitrateNetwork org. Runs ONLY on a tag `pqc-envelope-v<version>` pushed by the
+# owner; nothing publishes on a branch push or a PR. Before publishing it rebuilds from source,
+# runs the source tests and the built package against the Rust fixed vectors (golden/*.json),
+# and refuses a tag that does not equal ts/package.json's version.
+name: publish-ts
+
+on:
+  push:
+    tags: ['pqc-envelope-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-ts-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish @citratenetwork/pqc-envelope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: ts
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.7.0'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@citratenetwork'
+      - name: The tag names this package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="pqc-envelope-v$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "$want" ]; then
+            echo "::error::tag $TAG does not match package.json ($want)"; exit 1
+          fi
+      - name: Install (lockfile only)
+        run: npm ci --ignore-scripts
+      - name: Source tests (upstream X-Wing vectors + Rust goldens)
+        run: npm test
+      - name: Build (JS + .d.ts)
+        run: npm run build
+      - name: Built package against the Rust fixed vectors
+        run: npm run test:dist
+      - name: Publish (GitHub Packages, org-private)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm publish --ignore-scripts

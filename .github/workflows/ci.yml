@@ -175,6 +175,20 @@ jobs:
       - name: node --test
         working-directory: ts
         run: node --version && node --test test/*.test.ts
+      - name: Install the build tools (lockfile only)
+        working-directory: ts
+        run: npm ci --ignore-scripts
+      - name: Build the published package (JS + .d.ts)
+        working-directory: ts
+        run: npm run build
+      - name: Built package against the Rust fixed vectors
+        working-directory: ts
+        run: npm run test:dist
+      - name: The package contents are dist/ and package.json only
+        working-directory: ts
+        run: |
+          npm pack --dry-run --json > /tmp/pack.json
+          node -e 'const f=require("/tmp/pack.json")[0].files.map(x=>x.path).sort(); const bad=f.filter(p=>!(p.startsWith("dist/")||p==="package.json"||p==="README.md")); if(bad.length){console.error("unexpected files:",bad);process.exit(1)} console.log(f.join("\n"))'
 
   # L9-WP05: citrate-chain storage crypto formats (at-rest v2, QSSP v1) frozen by the goldens in
   # golden/chain/. chain-golden/ is its own workspace and lockfile, so citrate-storage (RocksDB,
