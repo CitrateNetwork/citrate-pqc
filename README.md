@@ -21,8 +21,16 @@ The crate lands one work package at a time (L9-WP03 onward, planset v060, lane L
 
 ## TypeScript twin (`ts/`)
 
-`@citrate/pqc-envelope` implements X-Wing, CPE-1 and CPS-1 for the federation's Node services
-with `node:crypto` only (Node 24.7 or later, for ML-KEM; no npm dependencies). It is the same wire
-format: `ts/test/` checks it against the upstream X-Wing vectors and the Rust goldens in
-`golden/`, and `tests/ts_interop.rs` opens objects the twin sealed (`golden/*-ts-v1.json`). Run
-`cd ts && npm test`. Services vendor `ts/src/` (L9-WP17).
+`@citratenetwork/pqc-envelope` implements X-Wing, CPE-1 and CPS-1 for the federation's Node
+services with `node:crypto` only (Node 24.7 or later, for ML-KEM; no runtime npm dependencies). It
+is the same wire format: `ts/test/` checks it against the upstream X-Wing vectors and the Rust
+goldens in `golden/`, and `tests/ts_interop.rs` opens objects the twin sealed
+(`golden/*-ts-v1.json`). Run `cd ts && npm test`.
+
+It is published, built (JS + `.d.ts`), to GitHub Packages, private to the CitrateNetwork org
+(lead decision, L9-WP17): `ts/test-dist/` runs the built package against the same Rust goldens,
+in CI and again in `.github/workflows/publish-ts.yml` before publishing. Publishing happens only
+when the owner pushes a tag `pqc-envelope-v<version>` equal to `ts/package.json`'s version.
+Services install it with an `.npmrc` line `@citratenetwork:registry=https://npm.pkg.github.com`
+and a read token. (GitHub Packages requires the npm scope to be the org, so the name moved from
+`@citrate/pqc-envelope`.)
