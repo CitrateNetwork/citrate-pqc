@@ -1,6 +1,7 @@
 # L9-WP17: publish the TypeScript twin @citratenetwork/pqc-envelope to GitHub Packages (npm),
 # private to the CitrateNetwork org. Runs ONLY on a tag `pqc-envelope-v<version>` pushed by the
-# owner; nothing publishes on a branch push or a PR. Before publishing it rebuilds from source,
+# owner, and then only after the owner approves the `release` environment; nothing publishes on
+# a branch push or a PR. Before publishing it rebuilds from source,
 # runs the source tests and the built package against the Rust fixed vectors (golden/*.json),
 # and refuses a tag that does not equal ts/package.json's version.
 name: publish-ts
@@ -21,6 +22,10 @@ jobs:
     name: publish @citratenetwork/pqc-envelope
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Owner approval gate (same model as citrate-core's `release` environment): the job waits
+    # for a required reviewer on the `release` environment before anything runs, so a pushed tag
+    # alone never publishes. The environment holds no secret; the token is the job's own.
+    environment: release
     permissions:
       contents: read
       packages: write
