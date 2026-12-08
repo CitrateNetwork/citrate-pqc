@@ -94,8 +94,13 @@ proptest = "=1.5.0"
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-# SHAKE-128 streams for the C2SP/CCTV accumulated ML-KEM vectors.
+# SHAKE-128 streams for the C2SP/CCTV accumulated ML-KEM vectors; Keccak-256 for the
+# release-sign example's K3 output (PQAccount signer hashes, co-signer addresses).
 sha3 = "0.10.8"
+# release-sign example only (AUTH-HARDEN, ceremony K3): the secp256k1 HYBRID co-signer of each
+# genesis PQAccount signer. Dev-dependency: the library never links it. `arithmetic` only (no
+# ecdsa signing here; the owner signs UserOps later with wallet-core).
+k256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
 
 [lints.rust]
 unsafe_code = "forbid"

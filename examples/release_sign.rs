@@ -2,10 +2,13 @@
 //! Release tooling only; it needs the `sign` feature and runs on the ceremony or release machine.
 //!
 //! ```text
-//! cargo run --example release-sign --features sign -- keygen --alg ed25519|ml-dsa-65|x-wing <new-seed-file>
+//! cargo run --example release-sign --features sign -- keygen --alg ed25519|ml-dsa-65|x-wing|secp256k1 <new-seed-file>
 //!     the key ceremony: a fresh CSPRNG seed written raw to a NEW owner-only file (never
 //!     overwritten); prints PUBKEY=<hex> and PUBKEY_B64=<base64> for pinning. `x-wing` is a
-//!     recovery (escrow) key, e.g. the KYC DEK recovery key (services hold only its public key)
+//!     recovery (escrow) key, e.g. the KYC DEK recovery key (services hold only its public key).
+//!     K3 (genesis PQAccounts, AUTH-HARDEN): `ml-dsa-65` also prints KECCAK256=<hex> (the
+//!     PQAccount `signerHashes` / guardian entry); `secp256k1` (the HYBRID classical co-signer)
+//!     prints the uncompressed SEC1 PUBKEY, its KECCAK256 and ADDRESS=0x<20 bytes>.
 //! cargo run --example release-sign --features sign -- pubkey --alg <alg> <seed-file>
 //!     re-derives the public key of an existing seed (check a pin against the offline seed)
 //! cargo run --example release-sign --features sign -- update --version <v> --target <t> \
@@ -29,6 +32,7 @@ use citrate_pqc::release::{self, UPDATE_ALG};
 use citrate_pqc::sig::{self, DualPolicy, PqSigAlg, PqSigningKey};
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha512};
+use sha3::Keccak256;
 use zeroize::Zeroizing;
 
 const SEED_LEN: usize = 32;
@@ -130,6 +134,41 @@ fn flag<'a>(args: &'a [String], name: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("missing {name} <value>"))
 }
 
+/// keccak256 (Ethereum's, not SHA3-256) of a public key: the PQAccount `signerHashes` entry.
+fn keccak256(bytes: &[u8]) -> [u8; 32] {
+    let mut h = Keccak256::new();
+    sha3::Digest::update(&mut h, bytes);
+    h.finalize().into()
+}
+
+/// The secp256k1 public key (uncompressed SEC1, 65 bytes) of a 32-byte scalar; `None` when
+/// the bytes are not a valid scalar (zero or >= n).
+fn secp256k1_public_key(seed: &[u8; SEED_LEN]) -> Option<Vec<u8>> {
+    use k256::elliptic_curve::sec1::ToSec1Point;
+    let sk = k256::SecretKey::from_slice(seed).ok()?;
+    Some(sk.public_key().to_sec1_point(false).as_bytes().to_vec())
+}
+
+/// The Ethereum address of an uncompressed SEC1 secp256k1 public key.
+fn eth_address(pk65: &[u8]) -> String {
+    format!("0x{}", hex::encode(&keccak256(&pk65[1..])[12..]))
+}
+
+/// Prints PUBKEY, PUBKEY_B64 and, for the K3 algorithms, KECCAK256 (and ADDRESS for secp256k1).
+fn print_public(alg: &str, pk: &[u8]) {
+    println!("PUBKEY={}", hex::encode(pk));
+    println!(
+        "PUBKEY_B64={}",
+        base64::engine::general_purpose::STANDARD.encode(pk)
+    );
+    if alg == "ml-dsa-65" || alg == "secp256k1" {
+        println!("KECCAK256={}", hex::encode(keccak256(pk)));
+    }
+    if alg == "secp256k1" {
+        println!("ADDRESS={}", eth_address(pk));
+    }
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -162,18 +201,29 @@ fn run() -> Result<(), String> {
                     write_new_owner_only(out, seed.as_ref())?;
                     citrate_pqc::kem::from_seed(&seed).1.as_bytes().to_vec()
                 }
+                "secp256k1" => {
+                    // K3: the HYBRID co-signer of a genesis PQAccount. A CSPRNG scalar, drawn
+                    // again in the (~2^-128) case that it is zero or not below the group order.
+                    let mut seed = Zeroizing::new([0u8; SEED_LEN]);
+                    let pk = loop {
+                        OsRng
+                            .try_fill_bytes(seed.as_mut())
+                            .map_err(|_| "the CSPRNG failed".to_string())?;
+                        if let Some(pk) = secp256k1_public_key(&seed) {
+                            break pk;
+                        }
+                    };
+                    write_new_owner_only(out, seed.as_ref())?;
+                    pk
+                }
                 other => {
                     return Err(format!(
-                        "unknown --alg {other:?} (ed25519 | ml-dsa-65 | x-wing)"
+                        "unknown --alg {other:?} (ed25519 | ml-dsa-65 | x-wing | secp256k1)"
                     ))
                 }
             };
             eprintln!("seed written owner-only to {}; keep two offline copies", out.display());
-            println!("PUBKEY={}", hex::encode(&pk));
-            println!(
-                "PUBKEY_B64={}",
-                base64::engine::general_purpose::STANDARD.encode(&pk)
-            );
+            print_public(alg, &pk);
             Ok(())
         }
         Some("pubkey") => {
@@ -194,17 +244,15 @@ fn run() -> Result<(), String> {
                         .1
                 }
                 "x-wing" => citrate_pqc::kem::from_seed(&s32).1.as_bytes().to_vec(),
+                "secp256k1" => secp256k1_public_key(&s32)
+                    .ok_or("the secp256k1 seed is not a valid scalar")?,
                 other => {
                     return Err(format!(
-                        "unknown --alg {other:?} (ed25519 | ml-dsa-65 | x-wing)"
+                        "unknown --alg {other:?} (ed25519 | ml-dsa-65 | x-wing | secp256k1)"
                     ))
                 }
             };
-            println!("PUBKEY={}", hex::encode(&pk));
-            println!(
-                "PUBKEY_B64={}",
-                base64::engine::general_purpose::STANDARD.encode(&pk)
-            );
+            print_public(alg, &pk);
             Ok(())
         }
         Some("update") => {
@@ -269,7 +317,7 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
-        _ => Err("usage: release-sign keygen --alg <ed25519|ml-dsa-65|x-wing> <new-seed-file> | pubkey --alg <alg> <seed-file> | update --version <v> --target <t> --artifact <file> --ed-seed-file <f> --pq-seed-file <f> | catalog --name <n> --file <f> --ed-seed-file <f> --pq-seed-file <f>".into()),
+        _ => Err("usage: release-sign keygen --alg <ed25519|ml-dsa-65|x-wing|secp256k1> <new-seed-file> | pubkey --alg <alg> <seed-file> | update --version <v> --target <t> --artifact <file> --ed-seed-file <f> --pq-seed-file <f> | catalog --name <n> --file <f> --ed-seed-file <f> --pq-seed-file <f>".into()),
     }
 }
 
