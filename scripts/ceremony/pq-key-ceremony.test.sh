@@ -20,6 +20,31 @@ printf '\x00%.0s' $(seq 1 31) > "$T/one.seed"; printf '\x01' >> "$T/one.seed"; c
 "$RS" pubkey --alg secp256k1 "$T/one.seed" | grep -qx 'ADDRESS=0x7e5f4552091a69125d5dfcb7b8c2659029395bdf' \
   || { echo "FAIL: secp256k1 address known answer"; exit 1; }
 
+# Online refusal (fail closed), Linux probes stubbed: each condition alone refuses; clean passes.
+if [ "$(uname -s)" = Linux ]; then
+  STUB="$T/stub"; mkdir "$STUB"
+  stub() { # <v4 route> <v6 route> <link lines> <resolves 0|1> <ip exit>
+    printf '#!/bin/sh\ncase "$1 $2" in\n "-4 route") printf "%%s" "%s";;\n "-6 route") printf "%%s" "%s";;\n "-o link") printf "%%b" "%s";;\nesac\nexit %s\n' "$1" "$2" "$3" "$5" > "$STUB/ip"
+    printf '#!/bin/sh\nexit %s\n' "$([ "$4" = 1 ] && echo 0 || echo 2)" > "$STUB/getent"
+    chmod +x "$STUB/ip" "$STUB/getent"
+  }
+  LO='1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n2: eth0: <BROADCAST,MULTICAST> mtu 1500 state DOWN'
+  guard() { # exit 0 when the guard refuses (online), 1 when it lets the run proceed
+    mkdir -p "$T/g"; rm -rf "$T/g/out" "$T/g/a" "$T/g/b"; mkdir "$T/g/a" "$T/g/b"
+    if PATH="$STUB:$PATH" CEREMONY_ALLOW_SAME_DEVICE=1 bash "$CER" "$RS" "$T/g/out" --accounts "$T/accounts" \
+         --producers "$T/producers" --media-a "$T/g/a" --media-b "$T/g/b" 2>"$T/g/err" >/dev/null; then return 1; fi
+    grep -q "looks online" "$T/g/err"
+  }
+  stub "default via 10.0.0.1 dev eth0" "" "$LO" 0 0; guard || { echo "FAIL: IPv4 default route accepted"; exit 1; }
+  stub "" "default via fe80::1 dev eth0" "$LO" 0 0; guard || { echo "FAIL: IPv6 default route accepted"; exit 1; }
+  stub "" "" '1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536\n3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP' 0 0
+  guard || { echo "FAIL: an up interface was accepted"; exit 1; }
+  stub "" "" "$LO" 1 0; guard || { echo "FAIL: resolvable DNS accepted"; exit 1; }
+  stub "" "" "$LO" 0 1; guard || { echo "FAIL: a failing probe was accepted (must fail closed)"; exit 1; }
+  stub "" "" "$LO" 0 0; if guard; then echo "FAIL: a clean offline machine was refused"; cat "$T/g/err"; exit 1; fi
+  [ -s "$T/g/out/public.json" ] || { echo "FAIL: the clean offline run did not complete"; exit 1; }
+fi
+
 # Refusals before anything is written: missing inputs, bad lists, non-empty media, same device.
 if CEREMONY_ALLOW_ONLINE=1 bash "$CER" "$RS" "$T/x0" >/dev/null 2>&1; then echo "FAIL: ran without --accounts/--producers/--media"; exit 1; fi
 printf 'Bad Label\n' > "$T/bad-accounts"; fails "$T/x1" --accounts "$T/bad-accounts" --producers "$T/producers" --media-a "$T/media-a" --media-b "$T/media-b"
@@ -35,8 +60,8 @@ run "$OUT" --accounts "$T/accounts" --producers "$T/producers" --media-a "$T/med
 mkdir "$T/media-c" "$T/media-d"
 fails "$OUT" --accounts "$T/accounts" --producers "$T/producers" --media-a "$T/media-c" --media-b "$T/media-d"
 
-# 6 release seeds + per account 5 x (ML-DSA-65 + secp256k1) + 3 guardians = 6 + 2 * 13.
-[ "$(ls "$OUT/seeds" | wc -l | tr -d ' ')" = 32 ] || { echo "FAIL: want 32 seeds"; exit 1; }
+# 6 release seeds + per account 5 signers and 3 guardians, each an ML-DSA-65 + secp256k1 pair.
+[ "$(ls "$OUT/seeds" | wc -l | tr -d ' ')" = 38 ] || { echo "FAIL: want 38 seeds"; exit 1; }
 for f in "$OUT"/seeds/*.seed "$OUT"/storage/*.key; do
   m=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")
   [ "$m" = 600 ] || { echo "FAIL: $f mode $m"; exit 1; }
@@ -77,12 +102,17 @@ for label, a in k3.items():
         addr = s["classical"]["address"]
         assert addr.startswith("0x") and len(bytes.fromhex(addr[2:])) == 20
         seen.update([s["pq"]["ml_dsa_65"], s["classical"]["secp256k1"]])
-    assert len(a["guardians"]) == 3, label
+    assert [g["index"] for g in a["guardians"]] == [1, 2, 3], label
     for g in a["guardians"]:
-        assert len(bytes.fromhex(g["ml_dsa_65"])) == 1952
-        seen.add(g["ml_dsa_65"])
+        # Hybrid guardians: each its own ML-DSA-65 key and classical address.
+        assert len(bytes.fromhex(g["pq"]["ml_dsa_65"])) == 1952
+        assert len(bytes.fromhex(g["pq"]["keccak256"])) == 32
+        pk = bytes.fromhex(g["classical"]["secp256k1"])
+        assert len(pk) == 65 and pk[0] == 4
+        assert g["classical"]["address"].startswith("0x") and len(g["classical"]["address"]) == 42
+        seen.update([g["pq"]["ml_dsa_65"], g["classical"]["secp256k1"]])
 # Every K3 key is distinct (no key reused across signers, guardians or accounts).
-assert len(seen) == 2 * (5 * 2 + 3), len(seen)
+assert len(seen) == 2 * (5 * 2 + 3 * 2), len(seen)
 ids = d["producer_storage_key_ids"]
 assert sorted(ids) == ["bootnode-b.example", "producer-a.example"]
 assert all(len(v) == 32 and int(v, 16) >= 0 for v in ids.values())
