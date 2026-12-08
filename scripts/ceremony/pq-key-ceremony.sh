@@ -8,9 +8,11 @@
 #   catalog   Ed25519 + ML-DSA-65  (signs the Store and Component catalogs: release-sign catalog)
 #   capsule   ML-DSA-65            (signs the capsule fleet: cit-capsule-sign pack)
 #   kyc       X-Wing recovery key  (citrate-identity KYC DEK escrow; services hold the public key)
-#   K3        per genesis allocation account (--accounts): 5 HYBRID signers, each an ML-DSA-65
-#             key AND a secp256k1 co-signer (both required), threshold 3; 3 ML-DSA-65 guardians,
-#             guardian threshold 2; recovery timelock 14 days (1209600 s)
+#   K3        per genesis allocation account (--accounts): 5 HYBRID signers, each its own pair of
+#             an ML-DSA-65 key AND a secp256k1 co-signer (both required), threshold 3; 3 HYBRID
+#             guardians, each its own ML-DSA-65 + secp256k1 pair (PQAccount guardianCosigners:
+#             one classical address per guardian), guardian threshold 2; recovery timelock
+#             14 days (1209600 s)
 #   storage   one 256-bit at-rest key per producer / validator / bootnode (--producers), for
 #             CITRATE_STORAGE_KEY_FILE. Secret: it travels to its host on the offline media,
 #             never online; public.json carries only a key id.
@@ -87,13 +89,62 @@ if [ "${CEREMONY_ALLOW_SAME_DEVICE:-0}" != "1" ] && [ "$(dev_of "$MEDIA_A")" = "
   exit 1
 fi
 
-offline() {
-  if command -v ip >/dev/null 2>&1; then ! ip route show default 2>/dev/null | grep -q .;
-  else ! route -n get default >/dev/null 2>&1; fi
+# Online refusal (fail closed). The machine counts as ONLINE, and the script stops, when ANY of:
+#   - an IPv4 or IPv6 default route exists;
+#   - a non-loopback network interface is up (Linux: any interface but lo in state UP or with
+#     the UP flag; macOS: any interface but lo0 that is up with an IPv4 or non-link-local IPv6
+#     address, or whose link reports "status: active");
+#   - a public DNS name resolves (getent / dscacheutil, 3 s);
+#   - any probe cannot run or errors (no `ip` / `route` / `ifconfig`): unknown means online.
+# Pull the cable AND disable Wi-Fi/Bluetooth tethering, then run again.
+online_reason() { # prints why the machine looks online; prints nothing when offline
+  local os out
+  os="$(uname -s)"
+  if [ "$os" = Linux ]; then
+    command -v ip >/dev/null 2>&1 || { echo "no 'ip' command to inspect routes (fail closed)"; return; }
+    out="$(ip -4 route show default 2>&1)" || { echo "ip -4 route failed (fail closed)"; return; }
+    [ -z "$out" ] || { echo "IPv4 default route: $out"; return; }
+    out="$(ip -6 route show default 2>&1)" || { echo "ip -6 route failed (fail closed)"; return; }
+    [ -z "$out" ] || { echo "IPv6 default route: $out"; return; }
+    out="$(ip -o link show 2>&1)" || { echo "ip link failed (fail closed)"; return; }
+    out="$(printf '%s\n' "$out" | awk -F': ' '$2 != "lo" && ($3 ~ /[<,]UP[,>]/ || $3 ~ /state UP/) {print $2}' | head -1)"
+    [ -z "$out" ] || { echo "network interface up: $out"; return; }
+  elif [ "$os" = Darwin ]; then
+    out="$(route -n get default 2>/dev/null)" && [ -n "$out" ] && { echo "IPv4 default route"; return; }
+    out="$(route -n get -inet6 default 2>/dev/null)" && [ -n "$out" ] && { echo "IPv6 default route"; return; }
+    command -v ifconfig >/dev/null 2>&1 || { echo "no 'ifconfig' to inspect interfaces (fail closed)"; return; }
+    local ifs i cfg
+    ifs="$(ifconfig -u -l 2>&1)" || { echo "ifconfig -u -l failed (fail closed)"; return; }
+    for i in $ifs; do
+      [ "$i" = lo0 ] && continue
+      cfg="$(ifconfig "$i" 2>/dev/null)" || continue
+      if printf '%s\n' "$cfg" | grep -Eq '^[[:space:]]+inet [0-9]|status: active' ||
+         printf '%s\n' "$cfg" | grep -E '^[[:space:]]+inet6 ' | grep -vq ' fe80:'; then
+        echo "network interface up: $i"; return
+      fi
+    done
+  else
+    echo "unsupported OS $os (fail closed)"; return
+  fi
+  local name
+  for name in example.com one.one.one.one; do
+    if command -v getent >/dev/null 2>&1; then
+      if (command -v timeout >/dev/null 2>&1 && timeout 3 getent ahosts "$name" || getent ahosts "$name") >/dev/null 2>&1; then
+        echo "DNS resolves $name"; return
+      fi
+    elif command -v dscacheutil >/dev/null 2>&1; then
+      if dscacheutil -q host -a name "$name" 2>/dev/null | grep -q 'address:'; then
+        echo "DNS resolves $name"; return
+      fi
+    fi
+  done
 }
-if [ "${CEREMONY_ALLOW_ONLINE:-0}" != "1" ] && ! offline; then
-  echo "refusing: this machine has a default route (it is online). Disconnect, then run again." >&2
-  exit 1
+if [ "${CEREMONY_ALLOW_ONLINE:-0}" != "1" ]; then
+  why="$(online_reason)"
+  if [ -n "$why" ]; then
+    echo "refusing: this machine looks online ($why). Disconnect every network, then run again." >&2
+    exit 1
+  fi
 fi
 [ -x "$RS" ] || { echo "not an executable: $RS" >&2; exit 1; }
 [ ! -e "$OUT" ] || { echo "refusing: $OUT exists (a ceremony never reuses a directory)" >&2; exit 1; }
@@ -158,8 +209,9 @@ for a in $ACCOUNT_LIST; do
     signers="$signers${signers:+, }{\"index\": $i, \"pq\": $pq, \"classical\": $ec}"
   done
   for j in $(seq 1 "$K3_GUARDIANS"); do
-    g="$(k3_key ml-dsa-65 "k3-$a-guardian-$j-ml-dsa-65")"
-    guardians="$guardians${guardians:+, }$g"
+    gpq="$(k3_key ml-dsa-65 "k3-$a-guardian-$j-ml-dsa-65")"
+    gec="$(k3_key secp256k1 "k3-$a-guardian-$j-secp256k1")"
+    guardians="$guardians${guardians:+, }{\"index\": $j, \"pq\": $gpq, \"classical\": $gec}"
   done
   K3_JSON="$K3_JSON${K3_JSON:+,
 }    \"$a\": {\"mode\": \"hybrid\", \"threshold\": $K3_THRESHOLD, \"signers\": [$signers], \"guardian_threshold\": $K3_GUARDIAN_THRESHOLD, \"guardians\": [$guardians], \"recovery_delay_s\": $K3_RECOVERY_DELAY_S}"
