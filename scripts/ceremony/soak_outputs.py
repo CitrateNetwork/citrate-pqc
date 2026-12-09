@@ -31,14 +31,14 @@ from pathlib import Path
 
 FORMAT = "citrate soak ceremony outputs v1"
 
-# The 16 factory PQAccounts block 0 commits (citrate-chain #561/#566: Tok1bCeremony holders,
+# The 18 factory PQAccounts block 0 commits (citrate-chain #561/#566: Tok1bCeremony holders,
 # core/economics tok1b_block0 ROLE_LABELS / PRODUCER_LABELS / TEAM_VESTING_BENEFICIARY_LABEL).
 # Order is fixed: it is the order of TOK1B_HOLDERS_JSON.
 SOAK_HOLDER_LABELS = (
     "RESERVE_A", "RESERVE_B", "RESERVE_C",
     "beneficiary:TeamVesting",
     "role:Guardian", "role:Emergency", "role:Orchestrator", "role:InitialAttestor",
-    "role:PaymasterOwner",
+    "role:PaymasterOwner", "role:FLCoordinator", "role:FLCommitter",
     "producer:0", "producer:1", "producer:2", "producer:3", "producer:4", "producer:5", "producer:6",
 )
 # Every host that runs a 40204 node gets its own at-rest key (CITRATE_STORAGE_KEY_FILE).
@@ -56,11 +56,23 @@ MODE_HYBRID = 1  # PQAccount.Mode.HYBRID
 # rate-limited, one per person tag. Guardians stay 3 hybrid pairs, 2 of 3.
 ATTESTOR_LABEL = "role:InitialAttestor"
 ATTESTOR_SIGNERS, ATTESTOR_THRESHOLD = 1, 1
+# Lead G-16 (owner round 8 item 4, FL payouts ON in the soak): the FL coordinator and the FRL
+# committer are OPERATIONAL hot signers, in the soak and the final: one hybrid signer pair each
+# (threshold 1), generated here once, stored in 1Password and loaded on the FL host by op://
+# only. Limited authority: no admin role on any contract (owners/admins stay with the
+# governance timelock or role PQAccounts), they only call commit/payout, and their gas comes
+# from the paymaster (no large SALT balance). The owner may change the final custody later.
+FL_COORDINATOR_LABEL, FL_COMMITTER_LABEL = "role:FLCoordinator", "role:FLCommitter"
+FL_CUSTODY = ("hot, limited authority: one signer pair in the dedicated FL vault, loaded on the FL host by "
+              "op:// only through a service account scoped to that vault alone; commit/payout calls only, "
+              "no admin role, gas via the paymaster; unfunded at genesis (a WorkMarket bond is posted during "
+              "the soak by a governance-approved Treasury transfer)")
+HOT_SIGNER_LABELS = (ATTESTOR_LABEL, FL_COORDINATOR_LABEL, FL_COMMITTER_LABEL)
 
 
 def signer_policy(label: str) -> tuple[int, int]:
-    """(signer pairs, threshold) of a soak holder."""
-    return (ATTESTOR_SIGNERS, ATTESTOR_THRESHOLD) if label == ATTESTOR_LABEL else (K3_SIGNERS, K3_THRESHOLD)
+    """(signer pairs, threshold) of a soak holder: 1-of-1 for the hot signers, else 3-of-5."""
+    return (ATTESTOR_SIGNERS, ATTESTOR_THRESHOLD) if label in HOT_SIGNER_LABELS else (K3_SIGNERS, K3_THRESHOLD)
 
 
 # The KYC dedup HMAC key (lead decision (1)): 32 CSPRNG bytes, seeds/kyc-dedup-hmac.seed; the
@@ -104,6 +116,30 @@ def slug(label: str) -> str:
 
 def vault_name(kind: str) -> str:
     return {"soak": "citrate-soak", "practice": "citrate-soak-practice"}[_kind(kind)]
+
+
+def fl_vault_name(kind: str) -> str:
+    """The DEDICATED vault of the two FL signer pairs (REVIEWER-C2 / lead): the FL host's
+    service account is scoped to this vault alone, so a compromised FL host reaches no other
+    soak secret. The final ceremony uses citrate-final-fl the same way."""
+    return {"soak": "citrate-soak-fl", "practice": "citrate-soak-fl-practice"}[_kind(kind)]
+
+
+# The FL vault's items: role -> its label (titles soak-fl-<role>-signer).
+FL_SIGNER_ITEMS = {"coordinator": "role:FLCoordinator", "committer": "role:FLCommitter"}
+
+
+# Items of the FL vault that the kit never holds: soak-op-import.sh COPIES them, by op://
+# reference, from an existing 1Password item (lead: the FL sender's BUNDLER_API_KEY, since its
+# service account reads only the FL vault). name -> (field, op key).
+FL_COPIED_ITEMS = {"fl-bundler-api-key": ("credential", "fl_bundler_api_key")}
+
+
+def item_vault(title: str, kind: str) -> str:
+    """The vault of an item: the FL vault for the two FL signer items and the copied items,
+    else the main one."""
+    fl = {_title(kind, f"fl-{r}-signer") for r in FL_SIGNER_ITEMS} | {_title(kind, n) for n in FL_COPIED_ITEMS}
+    return fl_vault_name(kind) if title in fl else vault_name(kind)
 
 
 def _kind(kind: str) -> str:
@@ -152,28 +188,51 @@ def _items(kind: str) -> list[tuple[str, str, list[tuple[str, tuple]]]]:
         s = slug(lab)
         fields = []
         n_signers, thr = signer_policy(lab)
-        for i in range(1, n_signers + 1):
+        fl_hot = lab in (FL_COORDINATOR_LABEL, FL_COMMITTER_LABEL)
+        # The FL signer pairs go to the dedicated FL vault (below), never into this item.
+        for i in range(1, 0 if fl_hot else n_signers + 1):
             fields += [(f"signer_{i}_ml_dsa_65_seed", ("seed", f"k3-{s}-signer-{i}-ml-dsa-65")),
                        (f"signer_{i}_secp256k1_seed", ("seed", f"k3-{s}-signer-{i}-secp256k1"))]
         for j in range(1, K3_GUARDIANS + 1):
             fields += [(f"guardian_{j}_ml_dsa_65_seed", ("seed", f"k3-{s}-guardian-{j}-ml-dsa-65")),
                        (f"guardian_{j}_secp256k1_seed", ("seed", f"k3-{s}-guardian-{j}-secp256k1"))]
-        what = ("1 hybrid signer pair (threshold 1) = the identity service's SBT attestor key (0400 files on the identity host)"
-                if lab == ATTESTOR_LABEL else f"{n_signers} hybrid signer pairs ({thr} of {n_signers})")
+        if lab == ATTESTOR_LABEL:
+            what = "1 hybrid signer pair (threshold 1) = the identity service's SBT attestor key (0400 files on the identity host)"
+        elif fl_hot:
+            what = f"guardians only here; its 1 hybrid signer pair (threshold 1) is in vault {fl_vault_name(kind)}"
+        else:
+            what = f"{n_signers} hybrid signer pairs ({thr} of {n_signers})"
         its.append((_title(kind, f"k3-{s}"), f"PQAccount {lab}: {what} + 3 hybrid guardian pairs (2 of 3), 14-day recovery.", fields))
+    for r, lab in FL_SIGNER_ITEMS.items():
+        s = slug(lab)
+        its.append((_title(kind, f"fl-{r}-signer"), f"PQAccount {lab} signer 1 ({FL_CUSTODY}).",
+                    [("ml_dsa_65_seed", ("seed", f"k3-{s}-signer-1-ml-dsa-65")),
+                     ("secp256k1_seed", ("seed", f"k3-{s}-signer-1-secp256k1"))]))
     its.append((_title(kind, "storage-keys"), "Node at-rest keys (CITRATE_STORAGE_KEY_FILE, 0600), one field per host.",
                 [(h.replace("-", "_"), ("storage", h)) for h in SOAK_STORAGE_HOSTS]))
     return its
 
 
 def vault_item_titles(kind: str) -> list[str]:
+    """Titles of the items the kit writes templates for."""
     return [t for t, _, _ in _items(kind)]
+
+
+def all_vault_item_titles(kind: str) -> list[str]:
+    """Every item the vaults hold after the import: the kit's + the copied ones."""
+    return vault_item_titles(kind) + [_title(kind, n) for n in FL_COPIED_ITEMS]
 
 
 # op key of the cutover template -> (item name, field) this sitting creates.
 OP_ITEMS = {
     "identity_mldsa_token": ("identity-mldsa-token", "jwks_pq_json"),
     "aa_sponsor_signer": ("paymaster-sponsor-ml-dsa-65", "ml_dsa_65_seed"),
+    # The FL host's two hot signers (G-16): both halves of each, by op:// (cutover CUT-185/186).
+    "fl_coordinator_operator": ("fl-coordinator-signer", "ml_dsa_65_seed"),
+    "fl_coordinator_operator_cosigner": ("fl-coordinator-signer", "secp256k1_seed"),
+    "frl_commit": ("fl-committer-signer", "ml_dsa_65_seed"),
+    "frl_commit_cosigner": ("fl-committer-signer", "secp256k1_seed"),
+    **{op_key: (name, field) for name, (field, op_key) in FL_COPIED_ITEMS.items()},
 }
 
 
@@ -247,6 +306,12 @@ def build_outputs(pub: dict, kind: str, public_sha256: str) -> dict:
     holders = [_holder(lab, k3[lab], kind) for lab in SOAK_HOLDER_LABELS]
     att = k3[ATTESTOR_LABEL]["signers"][0]
 
+    def hot(label: str) -> dict:
+        sg = k3[label]["signers"][0]
+        return {"account_label": label, "signer_index": 0, "ml_dsa_65_keccak256": "0x" + sg["pq"]["keccak256"],
+                "cosigner": sg["classical"]["address"], "custody": FL_CUSTODY,
+                "vault": fl_vault_name(kind), "funded_at_genesis": False}
+
     # Every key in the sitting is its own: no ML-DSA key, no classical key reused anywhere.
     pq_keys = [rk["updater"]["ml_dsa_65"], rk["catalog"]["ml_dsa_65"], cap, idpk.hex(), pm_pk]
     classical = []
@@ -276,10 +341,19 @@ def build_outputs(pub: dict, kind: str, public_sha256: str) -> dict:
         "ceremony_kind": kind,
         "public_json_sha256": public_sha256,
         "vault": vault,
-        "op": {k: None for k in TEMPLATE_OP_KEYS},
-        "_op_items": {k: {"vault": vault, "title": _title(kind, n), "field": f} for k, (n, f) in OP_ITEMS.items()},
-        "vault_items": [{"title": t, "fields": [f for f, _ in fs], "id": None} for t, _, fs in _items(kind)],
-        "holders": {"grant_owner": None},
+        "op": {k: None for k in TEMPLATE_OP_KEYS + tuple(k for k in OP_ITEMS if k not in TEMPLATE_OP_KEYS)},
+        "vaults": {"main": vault, "fl": fl_vault_name(kind)},
+        "_op_items": {k: {"vault": item_vault(_title(kind, n), kind), "title": _title(kind, n), "field": f}
+                      for k, (n, f) in OP_ITEMS.items()},
+        "vault_items": [{"title": t, "vault": item_vault(t, kind), "fields": [f for f, _ in fs], "id": None}
+                        for t, _, fs in _items(kind)]
+        + [{"title": _title(kind, n), "vault": fl_vault_name(kind), "fields": [f], "id": None, "copied": True}
+           for n, (f, _) in FL_COPIED_ITEMS.items()],
+        # Addresses come from TOK1B_HOLDERS_OUT after the ceremony deploy (labels in `fl`).
+        "holders": {"grant_owner": None, "fl_coordinator": None, "fl_frl_committer": None, "initial_attestor": None},
+        # role:InitialAttestor's createAccount data from the ceremony book (cutover: SBT_ATTESTOR_FACTORY_DATA).
+        "holders_factory_data": {"initial_attestor": None},
+        "fl": {"coordinator": hot(FL_COORDINATOR_LABEL), "committer": hot(FL_COMMITTER_LABEL)},
         "identity": {
             "mldsa_kid": kid,
             "mldsa_pub": b64url(idpk),
@@ -392,6 +466,44 @@ def write_secrets(ceremony_dir: Path, kind: str) -> None:
     _new_file(d / "op-import.verify.tsv", "\n".join(tsv) + "\n", 0o600)
 
 
+def check_routing(out: dict, template_titles: list) -> dict:
+    """Before ANY item is created (REVIEWER-C2): every item's vault comes from this code
+    (item_vault), and the outputs file must agree with it exactly; the FL vault gets exactly the
+    FL signer items plus the copied items (explicitly widened rule). -> {vault: [titles]}."""
+    kind = out.get("ceremony_kind")
+    _kind(kind)
+    main_v, fl_v = vault_name(kind), fl_vault_name(kind)
+    if out.get("vault") != main_v or out.get("vaults") != {"main": main_v, "fl": fl_v}:
+        raise Refused("outputs file: vault names disagree with the code")
+    code = vault_item_titles(kind)
+    copied = [_title(kind, n) for n in FL_COPIED_ITEMS]
+    if sorted(template_titles) != sorted(code):
+        raise Refused("the medium's item templates are not exactly the code's items")
+    items = out.get("vault_items") or []
+    titles = [i.get("title") for i in items]
+    if sorted(titles) != sorted(code + copied) or len(set(titles)) != len(titles):
+        raise Refused("outputs file: vault_items are not exactly the code's items")
+    routed: dict[str, list[str]] = {main_v: [], fl_v: []}
+    for i in items:
+        t, want = i["title"], item_vault(i["title"], kind)
+        if i.get("vault") != want:
+            raise Refused(f"outputs file routes {t} to {i.get('vault')!r}; the code routes it to {want!r}")
+        if bool(i.get("copied")) != (t in copied):
+            raise Refused(f"outputs file: {t} has the wrong copied flag")
+        routed[want].append(t)
+    fl_want = {_title(kind, f"fl-{r}-signer") for r in FL_SIGNER_ITEMS} | set(copied)
+    if set(routed[fl_v]) != fl_want:
+        raise Refused(f"the FL vault would get {sorted(routed[fl_v])}, not exactly {sorted(fl_want)}")
+    ops = out.get("_op_items") or {}
+    if set(ops) != set(OP_ITEMS):
+        raise Refused("outputs file: _op_items are not exactly the code's")
+    for k, (n, f) in OP_ITEMS.items():
+        t = _title(kind, n)
+        if ops[k] != {"vault": item_vault(t, kind), "title": t, "field": f}:
+            raise Refused(f"outputs file: op ref {k} disagrees with the code")
+    return routed
+
+
 def fill_op_refs(out: dict, listing: list) -> dict:
     """op:// refs by item ID from an `op item list` listing (ids and titles only)."""
     kind, vault = out.get("ceremony_kind"), out.get("vault")
@@ -399,25 +511,34 @@ def fill_op_refs(out: dict, listing: list) -> dict:
         raise Refused("outputs file: vault and kind disagree")
     if not isinstance(listing, list):
         raise Refused("the op item list is not a JSON list")
-    by_title: dict[str, list[str]] = {}
+    allowed = {vault_name(kind), fl_vault_name(kind)}
+    if (out.get("vaults") or {}) != {"main": vault_name(kind), "fl": fl_vault_name(kind)}:
+        raise Refused("outputs file: vaults and kind disagree")
+    by_title: dict[tuple, list[str]] = {}
     for e in listing:
         if not isinstance(e, dict) or "fields" in e or "sections" in e or "value" in json.dumps(e):
             raise Refused("the op item listing carries field data; use `op item list` (ids and titles only)")
         v = (e.get("vault") or {}).get("name")
-        if v is not None and v != vault:
-            raise Refused(f"the listing is from vault {v!r}, not {vault!r}")
-        by_title.setdefault(e.get("title"), []).append(e.get("id"))
+        if v not in allowed:
+            raise Refused(f"the listing has an item in vault {v!r}, want only {sorted(allowed)}")
+        by_title.setdefault((v, e.get("title")), []).append(e.get("id"))
     res = canonical(out)
+    want = {(it["vault"], it["title"]) for it in res["vault_items"]}
+    stray = sorted(f"{t} in {v}" for v, t in by_title if (v, t) not in want)
+    if stray:
+        raise Refused(f"items in the wrong vault or unknown: {stray}")
     for it in res["vault_items"]:
-        got = by_title.get(it["title"], [])
+        if it["vault"] != item_vault(it["title"], kind):
+            raise Refused(f"vault item {it['title']!r}: outputs file names the wrong vault")
+        got = by_title.get((it["vault"], it["title"]), [])
         if len(got) != 1:
-            raise Refused(f"vault item {it['title']!r}: found {len(got)} in the listing, want exactly 1")
+            raise Refused(f"vault item {it['title']!r}: found {len(got)} in vault {it['vault']}, want exactly 1")
         if not OP_ITEM_ID.fullmatch(got[0] or ""):
             raise Refused(f"vault item {it['title']!r}: not a 26-char item id")
         it["id"] = got[0]
     ids = {it["title"]: it["id"] for it in res["vault_items"]}
     for key, ref in res["_op_items"].items():
-        res["op"][key] = f"op://{vault}/{ids[ref['title']]}/{ref['field']}"
+        res["op"][key] = f"op://{ref['vault']}/{ids[ref['title']]}/{ref['field']}"
     return res
 
 
@@ -431,6 +552,12 @@ def main(argv: list[str]) -> int:
     s = sub.add_parser("secrets")
     s.add_argument("ceremony_dir", type=Path)
     s.add_argument("--kind", required=True)
+    c = sub.add_parser("check-routing")
+    c.add_argument("outputs", type=Path)
+    c.add_argument("templates", type=Path)
+    v = sub.add_parser("vault-of")
+    v.add_argument("outputs", type=Path)
+    v.add_argument("title")
     f = sub.add_parser("fill-op-refs")
     f.add_argument("outputs", type=Path)
     f.add_argument("listing", type=Path)
@@ -442,6 +569,16 @@ def main(argv: list[str]) -> int:
             _new_file(a.out, dumps(out), 0o644)
             print(f"outputs written: {len(out['allocation']['TOK1B_HOLDERS_JSON']['holders'])} PQAccounts, "
                   f"{len(out['vault_items'])} vault items")
+        elif a.cmd == "check-routing":
+            out = json.loads(a.outputs.read_text())
+            tmpl = [json.loads(p.read_text())["title"] for p in sorted(a.templates.glob("*.json"))]
+            r = check_routing(out, tmpl)
+            print("routing ok: " + ", ".join(f"{len(ts)} items to {v}" for v, ts in r.items()))
+        elif a.cmd == "vault-of":
+            kind = json.loads(a.outputs.read_text()).get("ceremony_kind")
+            if a.title not in all_vault_item_titles(kind):
+                raise Refused(f"unknown item {a.title!r}")
+            print(item_vault(a.title, kind))
         elif a.cmd == "secrets":
             write_secrets(a.ceremony_dir, a.kind)
             print(f"vault import set written: {len(vault_item_titles(a.kind))} items")
