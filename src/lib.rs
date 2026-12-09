@@ -13,6 +13,10 @@
 //! - [`sig`] (L9-WP06): dual signatures, Ed25519 plus ML-DSA-65 or
 //!   SLH-DSA-SHA2-128s, with a two-policy verifier (signing behind `sign`).
 //!
+//! - [`jws`] (CONSUMER-VERIFIERS, feature `jws`): the ML-DSA-65 half of the identity
+//!   authority's dual-signed tokens, checked against a build-time pin; one call that also runs
+//!   the caller's RS256 check, so no consumer has a classical-only path.
+//!
 //! - [`channel`] (L9-WP16, provisional): the PQ inner channel for machine
 //!   links, sans-IO core (X-Wing handshake, AES-256-GCM frames, rekey).
 //!
@@ -26,6 +30,8 @@ pub use error::PqcError;
 mod aead;
 pub mod channel;
 pub mod envelope;
+#[cfg(feature = "jws")]
+pub mod jws;
 pub mod kem;
 #[cfg(feature = "sig")]
 pub mod release;

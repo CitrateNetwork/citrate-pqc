@@ -4,4 +4,5 @@
 export * as xwing from "./xwing.ts";
 export * as envelope from "./envelope.ts";
 export * as sym from "./sym.ts";
+export * as jws from "./jws.ts";
 export { PqcError } from "./xwing.ts";
