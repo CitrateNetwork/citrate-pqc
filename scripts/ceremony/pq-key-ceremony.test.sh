@@ -126,4 +126,163 @@ done
 for f in "$OUT"/storage/*.key; do
   ! grep -q "$(cat "$f")" "$OUT/public.json" || { echo "FAIL: a storage key leaked into public.json"; exit 1; }
 done
+
+# ---- Soak profile (owner round 7 items 4 and 8; CEREMONY-KIT): one sitting mints EVERY soak
+# role, writes the 1Password import set, and ONE public soak-ceremony-outputs.json. ----
+python3 "$(dirname "$0")/test_soak_outputs.py" >/dev/null 2>&1 || { echo "FAIL: soak_outputs unit tests"; python3 "$(dirname "$0")/test_soak_outputs.py"; exit 1; }
+for m in sa sb sc sd pa pb; do mkdir "$T/$m"; done
+# --profile soak fixes the role list: an --accounts file is refused (no role can be left out).
+fails "$T/s0" --profile soak --accounts "$T/accounts" --media-a "$T/sa" --media-b "$T/sb"
+fails "$T/s0" --profile nope --media-a "$T/sa" --media-b "$T/sb"
+# Refusal when online, unstubbed: on a networked CI runner / build host the real guard refuses,
+# and nothing is written (no work dir, no outputs file, media untouched).
+if [ "$(uname -s)" = Linux ] && [ -n "$(ip -4 route show default 2>/dev/null)$(ip -6 route show default 2>/dev/null)" ]; then
+  if CEREMONY_ALLOW_SAME_DEVICE=1 bash "$CER" "$RS" "$T/s-online" --profile soak --media-a "$T/sa" --media-b "$T/sb" >/dev/null 2>"$T/s-online.err"; then
+    echo "FAIL: the soak sitting ran on an online machine"; exit 1
+  fi
+  grep -q "looks online" "$T/s-online.err" || { echo "FAIL: online refusal did not say why"; exit 1; }
+  [ ! -e "$T/s-online" ] && [ -z "$(ls -A "$T/sa")" ] || { echo "FAIL: an online refusal wrote something"; exit 1; }
+fi
+if [ "$(uname -s)" = Linux ] && [ -n "${STUB:-}" ]; then
+  stub "default via 10.0.0.1 dev eth0" "" "$LO" 0 0
+  if PATH="$STUB:$PATH" CEREMONY_ALLOW_SAME_DEVICE=1 bash "$CER" "$RS" "$T/s-stub" --profile soak --media-a "$T/sa" --media-b "$T/sb" >/dev/null 2>&1; then
+    echo "FAIL: soak profile accepted an IPv4 default route"; exit 1
+  fi
+  [ ! -e "$T/s-stub" ] || { echo "FAIL: a refused soak run created its work dir"; exit 1; }
+fi
+
+S1="$T/soak1"; S2="$T/soak2"
+run "$S1" --profile soak --media-a "$T/sa" --media-b "$T/sb" >/dev/null
+run "$S2" --profile soak --media-a "$T/sc" --media-b "$T/sd" >/dev/null
+grep -q "^OVERRIDE: CEREMONY_ALLOW_ONLINE=1" "$S1/ceremony.log" && grep -q "^OVERRIDE: CEREMONY_ALLOW_SAME_DEVICE=1" "$S1/ceremony.log" \
+  || { echo "FAIL: a test override was not logged"; exit 1; }
+# 8 single-role seeds (6 release/KYC + identity token + paymaster sponsor) + 16 PQAccounts x
+# (5 signer + 3 guardian) hybrid pairs = 8 + 256 seeds; 11 node hosts get a storage key.
+[ "$(ls "$S1/seeds" | wc -l | tr -d ' ')" = 264 ] || { echo "FAIL: want 264 soak seeds, got $(ls "$S1/seeds" | wc -l)"; exit 1; }
+[ "$(ls "$S1/storage" | wc -l | tr -d ' ')" = 11 ] || { echo "FAIL: want 11 storage keys"; exit 1; }
+[ "$(ls "$S1/op-import" | wc -l | tr -d ' ')" = 23 ] || { echo "FAIL: want 23 vault item templates"; exit 1; }
+for f in "$S1"/identity/jwks-pq.json "$S1"/op-import/*.json "$S1/op-import.verify.tsv"; do
+  m=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f"); [ "$m" = 600 ] || { echo "FAIL: $f mode $m"; exit 1; }
+done
+m=$(stat -c %a "$S1/soak-ceremony-outputs.json" 2>/dev/null || stat -f %Lp "$S1/soak-ceremony-outputs.json")
+[ "$m" = 644 ] || { echo "FAIL: outputs file mode $m"; exit 1; }
+# Deterministic layout: same file tree, same outputs key order and value types, run to run.
+( cd "$S1" && find . -type f | LC_ALL=C sort ) > "$T/tree1"; ( cd "$S2" && find . -type f | LC_ALL=C sort ) > "$T/tree2"
+cmp -s "$T/tree1" "$T/tree2" || { echo "FAIL: the work-dir layout differs run to run"; diff "$T/tree1" "$T/tree2" | head; exit 1; }
+python3 - "$S1/soak-ceremony-outputs.json" "$S2/soak-ceremony-outputs.json" "$S1/public.json" <<'PY'
+import json, sys
+def sk(d):
+    if isinstance(d, dict): return [(k, sk(v)) for k, v in d.items()]
+    if isinstance(d, list): return ["list", [sk(x) for x in d]]
+    return type(d).__name__
+a, b = (json.load(open(p)) for p in sys.argv[1:3])
+assert sk(a) == sk(b), "outputs layout differs run to run"
+assert open(sys.argv[1]).read() == json.dumps(a, indent=1, sort_keys=True) + "\n", "outputs not canonical"
+assert a["ceremony_kind"] == "soak"
+labels = [h["label"] for h in a["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]]
+assert len(labels) == 16 and labels[-1] == "producer:6", labels
+assert a["identity"]["pq_pin"].startswith(a["identity"]["mldsa_kid"] + ":")
+assert a["release"]["core_pq_release_keys"] == json.load(open(sys.argv[3]))["core_pq_release_keys"]
+seen = set()
+for h in a["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
+    for k in h["signers"] + h["guardians"] + h["signerCosigners"] + h["guardianCosigners"]:
+        assert k not in seen, f"a key is reused: {h['label']}"
+        seen.add(k)
+assert len(seen) == 16 * 16
+PY
+# No secret byte in either public file: every seed (hex, base64, base64url), storage key and the
+# identity JWK's priv are absent from soak-ceremony-outputs.json and public.json.
+python3 - "$S1" <<'PY'
+import base64, json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+pub = [(d / "soak-ceremony-outputs.json").read_text(), (d / "public.json").read_text()]
+needles = []
+for f in sorted((d / "seeds").glob("*.seed")):
+    b = f.read_bytes()
+    needles += [b.hex(), base64.b64encode(b).decode().rstrip("="), base64.urlsafe_b64encode(b).decode().rstrip("="), b.hex()[:24]]
+for f in sorted((d / "storage").glob("*.key")):
+    needles.append(f.read_text().strip())
+needles.append(json.load(open(d / "identity" / "jwks-pq.json"))["keys"][0]["priv"])
+for n in needles:
+    for text in pub:
+        assert n not in text and n.upper() not in text, "a secret leaked into a public file"
+print("no secret in the public files:", len(needles), "needles")
+PY
+# Both media carry identical, manifest-verified copies of every secret set.
+for m in "$T/sa" "$T/sb"; do
+  for sub in seeds storage identity op-import; do
+    diff -r "$S1/$sub" "$m/$sub" >/dev/null || { echo "FAIL: $m/$sub differs"; exit 1; }
+  done
+  cmp -s "$S1/soak-ceremony-outputs.json" "$m/soak-ceremony-outputs.json" || { echo "FAIL: $m outputs differ"; exit 1; }
+done
+# Cross-check with identity's runtime (Node >= 24.7, OpenSSL 3.5 ML-DSA): the jwks-pq.json the
+# sitting writes is the key Node derives from `priv`, and it signs/verifies. CI sets CEREMONY_NODE.
+if [ -n "${CEREMONY_NODE:-}" ]; then
+  "$CEREMONY_NODE" -e '
+    const c = require("node:crypto"), fs = require("node:fs");
+    const k = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).keys[0];
+    const priv = c.createPrivateKey({ key: k, format: "jwk" });
+    const pub = c.createPublicKey(priv).export({ format: "jwk" });
+    if (pub.pub !== k.pub) { console.error("FAIL: Node derives another ML-DSA-65 public key"); process.exit(1); }
+    const m = Buffer.from("citrate ceremony cross-check");
+    if (!c.verify(null, m, c.createPublicKey({ key: { kty: "AKP", alg: "ML-DSA-65", pub: k.pub }, format: "jwk" }), c.sign(null, m, priv))) process.exit(1);
+  ' "$S1/identity/jwks-pq.json" || { echo "FAIL: identity jwks-pq.json does not load in Node"; exit 1; }
+  echo "identity jwks-pq.json loads in Node $("$CEREMONY_NODE" --version)"
+fi
+# Practice runs are marked and use a separate vault + salts (never mistaken for the soak set).
+run "$T/practice" --profile soak --practice --media-a "$T/pa" --media-b "$T/pb" >/dev/null
+python3 - "$T/practice/soak-ceremony-outputs.json" "$T/practice/op-import" <<'PY'
+import json, pathlib, sys
+o = json.load(open(sys.argv[1]))
+assert o["ceremony_kind"] == "practice"
+assert all(json.load(open(p))["title"].startswith("practice-") for p in pathlib.Path(sys.argv[2]).glob("*.json"))
+PY
+# The online import (soak-op-import.sh) against a stub `op` (no real 1Password): every item is
+# created from its template file, every field verifies by hash, the op refs are filled by item
+# ID, and a non-empty vault, another sitting's outputs or a tampered medium are refused.
+OPD="$T/opstub"; mkdir -p "$OPD/bin" "$OPD/state"
+cat > "$OPD/bin/op" <<'OPPY'
+#!/usr/bin/env python3
+import json, os, pathlib, secrets, string, sys
+st = pathlib.Path(os.environ["OPSTUB_STATE"]); a = sys.argv[1:]
+items = lambda v: [json.loads(p.read_text()) for p in sorted((st / v).glob("*.json"))] if (st / v).is_dir() else []
+def arg(n): return a[a.index(n) + 1]
+if a[:1] == ["whoami"]: sys.exit(0)
+if a[:2] == ["vault", "get"]: sys.exit(0 if a[2] in os.environ["OPSTUB_VAULTS"].split(",") else 1)
+if a[:2] == ["item", "list"]:
+    v = arg("--vault"); print(json.dumps([{"id": i["id"], "title": i["title"], "vault": {"name": v}} for i in items(v)])); sys.exit(0)
+if a[:2] == ["item", "create"]:
+    v = arg("--vault"); t = json.load(open(arg("--template")))
+    t["id"] = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(26))
+    (st / v).mkdir(exist_ok=True); (st / v / (t["id"] + ".json")).write_text(json.dumps(t)); sys.exit(0)
+if a[:1] == ["read"]:
+    _, _, v, title, field = a[-1].split("/", 4)
+    for i in items(v):
+        if i["title"] == title or i["id"] == title:
+            for f in i["fields"]:
+                if f["label"] == field: sys.stdout.write(f["value"]); sys.exit(0)
+    sys.exit(1)
+sys.exit(2)
+OPPY
+chmod +x "$OPD/bin/op"
+opimp() { PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
+mkdir "$T/pubusb"; cp "$T/practice/soak-ceremony-outputs.json" "$T/pubusb/"
+opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" > "$T/opimp.log" 2>&1 || { echo "FAIL: import"; cat "$T/opimp.log"; exit 1; }
+grep -q "verified 275 fields, 0 mismatched" "$T/opimp.log" || { echo "FAIL: import verification"; cat "$T/opimp.log"; exit 1; }
+python3 - "$T/pubusb/soak-ceremony-outputs.json" "$T/opimp.log" "$T/practice" <<'PY'
+import json, pathlib, re, sys
+o = json.load(open(sys.argv[1]))
+assert re.fullmatch(r"op://citrate-soak-practice/[a-z0-9]{26}/jwks_pq_json", o["op"]["identity_mldsa_token"])
+assert re.fullmatch(r"op://citrate-soak-practice/[a-z0-9]{26}/ml_dsa_65_seed", o["op"]["aa_sponsor_signer"])
+assert all(re.fullmatch(r"[a-z0-9]{26}", i["id"]) for i in o["vault_items"])
+log = open(sys.argv[2]).read()
+for f in pathlib.Path(sys.argv[3], "seeds").glob("*.seed"):
+    assert f.read_bytes().hex() not in log, "the import printed a secret"
+PY
+if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: imported twice into one vault"; exit 1; fi
+if opimp "$T/pa" "$S1/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: a practice medium imported under soak outputs"; exit 1; fi
+rm -rf "$OPD/state"/*; f1="$(ls "$T/pb/op-import"/*.json | head -1)"; chmod u+w "$f1"; printf ' ' >> "$f1"
+if opimp "$T/pb" "$T/practice/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: a tampered medium was imported"; exit 1; fi
+[ -z "$(ls -A "$OPD/state")" ] || { echo "FAIL: a refused import created items"; exit 1; }
+echo "soak sitting dry run ok"
 echo "ceremony dry run ok"

@@ -18,9 +18,26 @@
 #             never online; public.json carries only a key id.
 # Validators mint their own K2 (ML-DSA-65 + proof of possession); they are not in this sitting.
 #
+# SOAK PROFILE (owner round 7 items 4 and 8: the owner holds EVERY role at the soak sitting):
+#   --profile soak fixes the role list in code (no --accounts / --producers: nothing can be left
+#   out) and adds two roles:
+#   identity  ML-DSA-65 token-signing key (owner round 6 item 1): the private jwks-pq.json for
+#             the identity host only, and the public pin <kid>:<base64url key> for every app
+#   paymaster ML-DSA-65 sponsor key of Tok1bVerifyingPaymaster (TOK1B_PAYMASTER_SPONSOR_PK_HASH)
+#   K3 for the 16 block-0 PQAccounts: RESERVE_A/B/C, beneficiary:TeamVesting, role:Guardian,
+#   role:Emergency, role:Orchestrator, role:InitialAttestor, role:PaymasterOwner, producer:0..6;
+#   storage keys for citrate-prod-1..7, citrate-rpc-1-public, citrate-boot-1..3.
+#   It also writes (soak_outputs.py, which must sit next to this script):
+#     soak-ceremony-outputs.json  PUBLIC: the cutover ceremony_outputs shape + TOK1B_HOLDERS_JSON
+#     identity/jwks-pq.json       SECRET (media only): identity's PQ_JWKS_PATH file
+#     op-import/*.json            SECRET (media only): one 1Password item template per vault item
+#   --practice marks every output as a practice run (vault citrate-soak-practice, other salts).
+#
 # Usage:
 #   pq-key-ceremony.sh <release-sign binary> <new output dir> \
 #       --accounts <file> --producers <file> --media-a <dir> --media-b <dir>
+#   pq-key-ceremony.sh <release-sign binary> <new output dir> \
+#       --profile soak [--practice] --media-a <dir> --media-b <dir>
 #   --accounts   one genesis allocation account label per line ([a-z][a-z0-9-]{0,47}, unique;
 #                '#' comments). Labels only: no amounts. The list comes from PQ-ACCOUNTS / the
 #                owner's genesis book.
@@ -38,13 +55,15 @@
 # Seeds are written owner-only (0600) in a 0700 directory, never overwritten, never printed.
 set -euo pipefail
 
-USAGE="usage: pq-key-ceremony.sh <release-sign binary> <new output dir> --accounts <file> --producers <file> --media-a <dir> --media-b <dir>"
+USAGE="usage: pq-key-ceremony.sh <release-sign binary> <new output dir> (--accounts <file> --producers <file> | --profile soak [--practice]) --media-a <dir> --media-b <dir>"
 RS="${1:?$USAGE}"
 OUT="${2:?$USAGE}"
 shift 2
-ACCOUNTS="" PRODUCERS="" MEDIA_A="" MEDIA_B=""
+ACCOUNTS="" PRODUCERS="" MEDIA_A="" MEDIA_B="" PROFILE="" PRACTICE=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --profile) PROFILE="${2:?$USAGE}"; shift 2 ;;
+    --practice) PRACTICE=1; shift ;;
     --accounts) ACCOUNTS="${2:?$USAGE}"; shift 2 ;;
     --producers) PRODUCERS="${2:?$USAGE}"; shift 2 ;;
     --media-a) MEDIA_A="${2:?$USAGE}"; shift 2 ;;
@@ -52,7 +71,15 @@ while [ $# -gt 0 ]; do
     *) echo "$USAGE" >&2; exit 2 ;;
   esac
 done
-[ -n "$ACCOUNTS" ] && [ -n "$PRODUCERS" ] && [ -n "$MEDIA_A" ] && [ -n "$MEDIA_B" ] || { echo "$USAGE" >&2; exit 2; }
+[ -n "$MEDIA_A" ] && [ -n "$MEDIA_B" ] || { echo "$USAGE" >&2; exit 2; }
+case "$PROFILE" in
+  soak) [ -z "$ACCOUNTS" ] && [ -z "$PRODUCERS" ] || { echo "refusing: --profile soak fixes the role and host lists; drop --accounts/--producers" >&2; exit 2; } ;;
+  "") [ -n "$ACCOUNTS" ] && [ -n "$PRODUCERS" ] && [ "$PRACTICE" = 0 ] || { echo "$USAGE" >&2; exit 2; } ;;
+  *) echo "refusing: unknown --profile $PROFILE (soak)" >&2; exit 2 ;;
+esac
+KIND=soak VAULT=citrate-soak
+if [ "$PRACTICE" = 1 ]; then KIND=practice VAULT=citrate-soak-practice; fi
+SOAK_PY="$(cd "$(dirname "$0")" && pwd)/soak_outputs.py"
 
 # K3 policy (owner decision 2026-12-08 round 3 item 3). Guardian threshold 2-of-3 is the lead's
 # recommendation (owner to confirm); the rest is the owner's wording.
@@ -76,8 +103,18 @@ read_list() { # <file> <regex> <what>
   fi
   printf '%s\n' "$out"
 }
-ACCOUNT_LIST="$(read_list "$ACCOUNTS" '^[a-z][a-z0-9-]{0,47}$' 'account label')"
-PRODUCER_LIST="$(read_list "$PRODUCERS" '^[a-z0-9][a-z0-9.-]{0,62}$' 'host name')"
+if [ "$PROFILE" = soak ]; then
+  # The 16 block-0 PQAccounts (chain #561/#566 Tok1bCeremony holders; soak_outputs.py
+  # SOAK_HOLDER_LABELS) and the 11 node hosts (SOAK_STORAGE_HOSTS). Fixed: nothing is optional.
+  ACCOUNT_LIST="RESERVE_A RESERVE_B RESERVE_C beneficiary:TeamVesting role:Guardian role:Emergency role:Orchestrator role:InitialAttestor role:PaymasterOwner producer:0 producer:1 producer:2 producer:3 producer:4 producer:5 producer:6"
+  PRODUCER_LIST="citrate-prod-1 citrate-prod-2 citrate-prod-3 citrate-prod-4 citrate-prod-5 citrate-prod-6 citrate-prod-7 citrate-rpc-1-public citrate-boot-1 citrate-boot-2 citrate-boot-3"
+else
+  ACCOUNT_LIST="$(read_list "$ACCOUNTS" '^[a-z][a-z0-9-]{0,47}$' 'account label')"
+  PRODUCER_LIST="$(read_list "$PRODUCERS" '^[a-z0-9][a-z0-9.-]{0,62}$' 'host name')"
+fi
+# File-safe name of a K3 label (RESERVE_A -> reserve-a, role:Guardian -> role-guardian); the
+# generic labels are already file-safe and map to themselves.
+slug() { printf '%s' "$1" | tr 'A-Z:_' 'a-z--'; }
 
 dev_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1"; }
 for m in "$MEDIA_A" "$MEDIA_B"; do
@@ -147,6 +184,10 @@ if [ "${CEREMONY_ALLOW_ONLINE:-0}" != "1" ]; then
   fi
 fi
 [ -x "$RS" ] || { echo "not an executable: $RS" >&2; exit 1; }
+if [ "$PROFILE" = soak ]; then
+  command -v python3 >/dev/null 2>&1 || { echo "refusing: --profile soak needs python3 (standard library only)" >&2; exit 1; }
+  [ -f "$SOAK_PY" ] || { echo "refusing: soak_outputs.py must sit next to this script" >&2; exit 1; }
+fi
 [ ! -e "$OUT" ] || { echo "refusing: $OUT exists (a ceremony never reuses a directory)" >&2; exit 1; }
 umask 077
 mkdir -m 700 "$OUT"
@@ -154,6 +195,17 @@ mkdir -m 700 "$OUT/seeds"
 mkdir -m 700 "$OUT/storage"
 
 echo "release-sign sha256: $(shasum -a 256 "$RS" 2>/dev/null || sha256sum "$RS")" | tee "$OUT/ceremony.log"
+echo "pq-key-ceremony.sh sha256: $(shasum -a 256 "$0" 2>/dev/null || sha256sum "$0")" | tee -a "$OUT/ceremony.log"
+# A test override is never silent: it is logged, and a real sitting's log must show none.
+for v in CEREMONY_ALLOW_ONLINE CEREMONY_ALLOW_SAME_DEVICE; do
+  if [ "$(eval "printf '%s' \"\${$v:-0}\"")" = 1 ]; then
+    echo "OVERRIDE: $v=1 (test runs only; a real sitting log must not contain this line)" | tee -a "$OUT/ceremony.log" >&2
+  fi
+done
+if [ "$PROFILE" = soak ]; then
+  echo "soak_outputs.py sha256: $(shasum -a 256 "$SOAK_PY" 2>/dev/null || sha256sum "$SOAK_PY")" | tee -a "$OUT/ceremony.log"
+  echo "profile: soak ($KIND)" | tee -a "$OUT/ceremony.log"
+fi
 date -u +"started %Y-%m-%dT%H:%M:%SZ" | tee -a "$OUT/ceremony.log"
 
 gen() { # <alg> <name>  -> prints the hex public key
@@ -188,6 +240,19 @@ check ml-dsa-65 catalog-ml-dsa-65 "$CAT_PQ"
 check ml-dsa-65 capsule-ml-dsa-65 "$CAP_PQ"
 [ "$UPD_ED" != "$CAT_ED" ] && [ "$UPD_PQ" != "$CAT_PQ" ] || { echo "updater and catalog keys collide" >&2; exit 1; }
 
+# Soak-only single keys: the identity token key and the paymaster sponsor key (both ML-DSA-65).
+SOAK_PUBLIC=""
+if [ "$PROFILE" = soak ]; then
+  ID_PQ=$(gen ml-dsa-65 identity-token-ml-dsa-65)
+  check ml-dsa-65 identity-token-ml-dsa-65 "$ID_PQ"
+  PM_PQ=$(gen ml-dsa-65 paymaster-sponsor-ml-dsa-65)
+  check ml-dsa-65 paymaster-sponsor-ml-dsa-65 "$PM_PQ"
+  PM_H=$(field ml-dsa-65 paymaster-sponsor-ml-dsa-65 KECCAK256)
+  SOAK_PUBLIC="
+  \"identity_token_ml_dsa_65\": \"$ID_PQ\",
+  \"paymaster_sponsor_ml_dsa_65\": {\"ml_dsa_65\": \"$PM_PQ\", \"keccak256\": \"$PM_H\"},"
+fi
+
 # K3: genesis allocation accounts. Every key re-derives from its seed before it is listed.
 k3_key() { # <alg> <name> -> JSON object of the public half (generated, then re-derived)
   local pk
@@ -202,15 +267,16 @@ k3_key() { # <alg> <name> -> JSON object of the public half (generated, then re-
 }
 K3_JSON=""
 for a in $ACCOUNT_LIST; do
+  s="$(slug "$a")"
   signers="" guardians=""
   for i in $(seq 1 "$K3_SIGNERS"); do
-    pq="$(k3_key ml-dsa-65 "k3-$a-signer-$i-ml-dsa-65")"
-    ec="$(k3_key secp256k1 "k3-$a-signer-$i-secp256k1")"
+    pq="$(k3_key ml-dsa-65 "k3-$s-signer-$i-ml-dsa-65")"
+    ec="$(k3_key secp256k1 "k3-$s-signer-$i-secp256k1")"
     signers="$signers${signers:+, }{\"index\": $i, \"pq\": $pq, \"classical\": $ec}"
   done
   for j in $(seq 1 "$K3_GUARDIANS"); do
-    gpq="$(k3_key ml-dsa-65 "k3-$a-guardian-$j-ml-dsa-65")"
-    gec="$(k3_key secp256k1 "k3-$a-guardian-$j-secp256k1")"
+    gpq="$(k3_key ml-dsa-65 "k3-$s-guardian-$j-ml-dsa-65")"
+    gec="$(k3_key secp256k1 "k3-$s-guardian-$j-secp256k1")"
     guardians="$guardians${guardians:+, }{\"index\": $j, \"pq\": $gpq, \"classical\": $gec}"
   done
   K3_JSON="$K3_JSON${K3_JSON:+,
@@ -241,7 +307,7 @@ cat > "$OUT/public.json" <<JSON
     "catalog": { "ed25519": "$CAT_ED", "ml_dsa_65": "$CAT_PQ" }
   },
   "agent_runtime_capsule_ml_dsa_65": "$CAP_PQ",
-  "identity_kyc_pq_recovery_pubkey_b64": "$KYC_B64",
+  "identity_kyc_pq_recovery_pubkey_b64": "$KYC_B64",$SOAK_PUBLIC
   "k3_genesis_accounts": {
 $K3_JSON
   },
@@ -254,21 +320,47 @@ chmod 644 "$OUT/public.json"
 ( cd "$OUT/seeds" && (shasum -a 256 *.seed 2>/dev/null || sha256sum *.seed) ) > "$OUT/seeds.sha256"
 ( cd "$OUT/storage" && (shasum -a 256 *.key 2>/dev/null || sha256sum *.key) ) > "$OUT/storage.sha256"
 
+SETS="seeds storage"
+PUBLIC_FILES="public.json"
+if [ "$PROFILE" = soak ]; then
+  # The identity JWKS + the 1Password import set (secret), then the ONE public outputs file.
+  python3 "$SOAK_PY" secrets "$OUT" --kind "$KIND" | tee -a "$OUT/ceremony.log"
+  python3 "$SOAK_PY" public "$OUT/public.json" "$OUT/soak-ceremony-outputs.json" --kind "$KIND" | tee -a "$OUT/ceremony.log"
+  ( cd "$OUT/identity" && (shasum -a 256 jwks-pq.json 2>/dev/null || sha256sum jwks-pq.json) ) > "$OUT/identity.sha256"
+  ( cd "$OUT/op-import" && (shasum -a 256 *.json 2>/dev/null || sha256sum *.json) ) > "$OUT/op-import.sha256"
+  SETS="seeds storage identity op-import"
+  PUBLIC_FILES="public.json soak-ceremony-outputs.json"
+fi
+
 # Two offline copies on separate media, each verified against the manifests.
 for m in "$MEDIA_A" "$MEDIA_B"; do
-  mkdir -m 700 "$m/seeds" "$m/storage"
-  cp -p "$OUT"/seeds/*.seed "$m/seeds/"
-  cp -p "$OUT"/storage/*.key "$m/storage/"
-  cp -p "$OUT/seeds.sha256" "$OUT/storage.sha256" "$OUT/public.json" "$m/"
-  ( cd "$m/seeds" && (shasum -a 256 -c ../seeds.sha256 >/dev/null 2>&1 || sha256sum -c ../seeds.sha256 >/dev/null) ) \
-    || { echo "COPY VERIFY FAILED (seeds) on $m" >&2; exit 1; }
-  ( cd "$m/storage" && (shasum -a 256 -c ../storage.sha256 >/dev/null 2>&1 || sha256sum -c ../storage.sha256 >/dev/null) ) \
-    || { echo "COPY VERIFY FAILED (storage) on $m" >&2; exit 1; }
+  for set in $SETS; do
+    mkdir -m 700 "$m/$set"
+    cp -p "$OUT/$set"/* "$m/$set/"
+    cp -p "$OUT/$set.sha256" "$m/"
+    ( cd "$m/$set" && (shasum -a 256 -c "../$set.sha256" >/dev/null 2>&1 || sha256sum -c "../$set.sha256" >/dev/null) ) \
+      || { echo "COPY VERIFY FAILED ($set) on $m" >&2; exit 1; }
+  done
+  [ "$PROFILE" = soak ] && cp -p "$OUT/op-import.verify.tsv" "$m/"
+  for f in $PUBLIC_FILES; do cp -p "$OUT/$f" "$m/"; done
   sync
   echo "copy verified: $m" | tee -a "$OUT/ceremony.log"
 done
 date -u +"finished %Y-%m-%dT%H:%M:%SZ" | tee -a "$OUT/ceremony.log"
-echo "public.json sha256: $(shasum -a 256 "$OUT/public.json" 2>/dev/null || sha256sum "$OUT/public.json")" | tee -a "$OUT/ceremony.log"
+for f in $PUBLIC_FILES; do
+  echo "$f sha256: $(shasum -a 256 "$OUT/$f" 2>/dev/null || sha256sum "$OUT/$f")" | tee -a "$OUT/ceremony.log"
+done
+if [ "$PROFILE" = soak ]; then
+  cat <<MSG
+
+Done ($KIND). Both offline copies are written and verified ($MEDIA_A, $MEDIA_B). Next (owner,
+HANDOFF_0.6.0/SOAK_SITTING_RUNSHEET.md):
+  1. Copy ONLY soak-ceremony-outputs.json, public.json and ceremony.log to the public USB.
+  2. Eject both secret media; store the keeper apart. Wipe $OUT from this machine.
+  3. Online: import the transfer medium's op-import/ into vault $VAULT with soak-op-import.sh (verifies every field, fills the op refs).
+MSG
+  exit 0
+fi
 cat <<MSG
 
 Done. Both offline copies are written and verified ($MEDIA_A, $MEDIA_B). Next (owner):

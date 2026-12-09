@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Unit tests for soak_outputs.py (the soak sitting's public outputs file, the 1Password import
+templates and the op:// ref fill). THROWAWAY values only: every "key" here is random test bytes,
+never a real ceremony key. Run: python3 scripts/ceremony/test_soak_outputs.py
+"""
+from __future__ import annotations
+
+import base64
+import copy
+import hashlib
+import json
+import os
+import secrets
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import soak_outputs as so  # noqa: E402
+
+# The cutover template the outputs file must cover (a byte copy of
+# ~/citrate-swarm/cutover/ceremony_outputs.template.json, 2026-12-09; see SOAK_TEMPLATE_PATHS).
+TEMPLATE = {
+    "op": {k: "op://citrate-soak/<26-char item id>/<field>" for k in (
+        "treasury_signer_token", "commissary_catalog", "chatbot_relayer", "aa_identity_signer",
+        "aa_sponsor_signer", "aa_registrar", "identity_mldsa_token", "treasury_signer",
+        "bundler_mnemonic", "faucet", "fl_coordinator_operator", "frl_commit", "chain_read_token")},
+    "holders": {"grant_owner": None},
+    "identity": {"mldsa_pub": None, "mldsa_kid": None},
+    "models": {"gemma4_e4b": None},
+    "node": {k: None for k in ("validator_activation_height", "block_v2", "genesis_profile",
+                               "bootnodes", "chain_rev", "gen_name", "consensus_fingerprint")},
+    "release": {"updater_mldsa_pub": None, "capsule_mldsa_pub": None, "catalog_mldsa_pub": None},
+    "validators": {f"citrate-prod-{i}": {"coinbase": None} for i in range(1, 8)},
+}
+
+
+def paths(d, pre=""):
+    out = set()
+    if isinstance(d, dict):
+        for k, v in d.items():
+            p = f"{pre}.{k}" if pre else k
+            out.add(p)
+            out |= paths(v, p)
+    return out
+
+
+def skeleton(d):
+    """Key order and value types, no values: the file LAYOUT."""
+    if isinstance(d, dict):
+        return [(k, skeleton(v)) for k, v in d.items()]
+    if isinstance(d, list):
+        return ["list", [skeleton(x) for x in d]]
+    return type(d).__name__
+
+
+def fake_pair():
+    return {"ml_dsa_65": secrets.token_hex(1952), "keccak256": secrets.token_hex(32)}
+
+
+def fake_classical():
+    return {"secp256k1": "04" + secrets.token_hex(64), "keccak256": secrets.token_hex(32),
+            "address": "0x" + secrets.token_hex(20)}
+
+
+def fake_public(labels=None):
+    labels = labels or so.SOAK_HOLDER_LABELS
+    k3 = {}
+    for lab in labels:
+        k3[lab] = {
+            "mode": "hybrid", "threshold": 3, "guardian_threshold": 2, "recovery_delay_s": 1209600,
+            "signers": [{"index": i, "pq": fake_pair(), "classical": fake_classical()} for i in range(1, 6)],
+            "guardians": [{"index": j, "pq": fake_pair(), "classical": fake_classical()} for j in range(1, 4)],
+        }
+    return {
+        "core_pq_release_keys": {
+            "format": "citrate-core pq release keys v1", "note": "test",
+            "updater": {"ed25519": secrets.token_hex(32), "ml_dsa_65": secrets.token_hex(1952)},
+            "catalog": {"ed25519": secrets.token_hex(32), "ml_dsa_65": secrets.token_hex(1952)},
+        },
+        "agent_runtime_capsule_ml_dsa_65": secrets.token_hex(1952),
+        "identity_kyc_pq_recovery_pubkey_b64": base64.b64encode(secrets.token_bytes(1216)).decode(),
+        "identity_token_ml_dsa_65": secrets.token_hex(1952),
+        "paymaster_sponsor_ml_dsa_65": fake_pair(),
+        "k3_genesis_accounts": k3,
+        "producer_storage_key_ids": {h: secrets.token_hex(16) for h in so.SOAK_STORAGE_HOSTS},
+    }
+
+
+class PublicOutputs(unittest.TestCase):
+    def setUp(self):
+        self.pub = fake_public()
+        self.out = so.build_outputs(self.pub, kind="soak", public_sha256="ab" * 32)
+
+    def test_every_template_path_is_present(self):
+        missing = paths(TEMPLATE) - paths(self.out)
+        self.assertEqual(missing, set(), f"template paths missing from the outputs: {sorted(missing)}")
+
+    def test_template_matches_the_cutover_copy_when_present(self):
+        p = Path(os.path.expanduser("~/citrate-swarm/cutover/ceremony_outputs.template.json"))
+        if not p.exists():
+            self.skipTest("cutover template not on this machine (CI): the embedded copy is checked")
+        live = json.loads(p.read_text())
+        live.pop("_comment", None)
+        self.assertEqual(paths(live) - paths(self.out), set())
+
+    def test_every_role_is_present(self):
+        h = self.out["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]
+        self.assertEqual([x["label"] for x in h], list(so.SOAK_HOLDER_LABELS))
+        self.assertEqual(len(so.SOAK_HOLDER_LABELS), 16)
+        for need in ("RESERVE_A", "RESERVE_B", "RESERVE_C", "beneficiary:TeamVesting", "role:Guardian",
+                     "role:Emergency", "role:Orchestrator", "role:InitialAttestor", "role:PaymasterOwner"):
+            self.assertIn(need, so.SOAK_HOLDER_LABELS)
+        for i in range(7):
+            self.assertIn(f"producer:{i}", so.SOAK_HOLDER_LABELS)
+        for i in range(1, 8):
+            self.assertEqual(self.out["validators"][f"citrate-prod-{i}"]["coinbase_label"], f"producer:{i - 1}")
+        r = self.out["release"]
+        self.assertEqual(r["updater_mldsa_pub"], self.pub["core_pq_release_keys"]["updater"]["ml_dsa_65"])
+        self.assertEqual(r["catalog_mldsa_pub"], self.pub["core_pq_release_keys"]["catalog"]["ml_dsa_65"])
+        self.assertEqual(r["capsule_mldsa_pub"], self.pub["agent_runtime_capsule_ml_dsa_65"])
+        self.assertEqual(r["core_pq_release_keys"], self.pub["core_pq_release_keys"])
+        i = self.out["identity"]
+        pk = bytes.fromhex(self.pub["identity_token_ml_dsa_65"])
+        self.assertEqual(base64.urlsafe_b64decode(i["mldsa_pub"] + "=" * (-len(i["mldsa_pub"]) % 4)), pk)
+        self.assertEqual(i["pq_pin"], f"{i['mldsa_kid']}:{i['mldsa_pub']}")
+        self.assertNotIn("=", i["mldsa_pub"])
+        self.assertEqual(i["kyc_pq_recovery_pubkey_b64"], self.pub["identity_kyc_pq_recovery_pubkey_b64"])
+        a = self.out["allocation"]
+        self.assertEqual(a["TOK1B_PAYMASTER_SPONSOR_PK_HASH"], "0x" + self.pub["paymaster_sponsor_ml_dsa_65"]["keccak256"])
+        self.assertEqual(sorted(self.out["producer_storage_key_ids"]), sorted(so.SOAK_STORAGE_HOSTS))
+        # The op refs this sitting creates are named (filled by fill-op-refs after the import).
+        self.assertEqual(set(self.out["_op_items"]), {"identity_mldsa_token", "aa_sponsor_signer"})
+
+    def test_holder_configs_are_pqaccount_valid(self):
+        for h in self.out["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
+            lab = h["label"]
+            src = self.pub["k3_genesis_accounts"][lab]
+            self.assertEqual((h["threshold"], h["mode"], h["guardianThreshold"], h["recoveryDelay"]), (3, 1, 2, 1209600))
+            self.assertEqual(len(h["signers"]), 5)
+            self.assertEqual(len(h["guardians"]), 3)
+            # Sorted strictly ascending (PQAccount InvalidConfig 2 / 7), co-signers aligned per pair.
+            self.assertEqual(h["signers"], sorted(set(h["signers"])))
+            self.assertEqual(h["guardians"], sorted(set(h["guardians"])))
+            pairs = {"0x" + s["pq"]["keccak256"]: s["classical"]["address"] for s in src["signers"]}
+            self.assertEqual([pairs[s] for s in h["signers"]], h["signerCosigners"])
+            gpairs = {"0x" + g["pq"]["keccak256"]: g["classical"]["address"] for g in src["guardians"]}
+            self.assertEqual([gpairs[g] for g in h["guardians"]], h["guardianCosigners"])
+            self.assertEqual(h["userSalt"], so.user_salt(lab, "soak"))
+            self.assertRegex(h["userSalt"], r"^0x[0-9a-f]{64}$")
+
+    def test_refuses_a_reused_key(self):
+        bad = copy.deepcopy(self.pub)
+        a, b = bad["k3_genesis_accounts"]["RESERVE_A"], bad["k3_genesis_accounts"]["RESERVE_B"]
+        b["guardians"][0]["classical"] = copy.deepcopy(a["signers"][0]["classical"])
+        with self.assertRaises(so.Refused):
+            so.build_outputs(bad, kind="soak", public_sha256="ab" * 32)
+        bad = copy.deepcopy(self.pub)
+        r = bad["k3_genesis_accounts"]["role:Guardian"]
+        r["guardians"][1]["pq"] = copy.deepcopy(r["signers"][2]["pq"])
+        with self.assertRaises(so.Refused):
+            so.build_outputs(bad, kind="soak", public_sha256="ab" * 32)
+
+    def test_refuses_a_missing_role(self):
+        bad = copy.deepcopy(self.pub)
+        del bad["k3_genesis_accounts"]["producer:6"]
+        with self.assertRaises(so.Refused):
+            so.build_outputs(bad, kind="soak", public_sha256="ab" * 32)
+        bad = copy.deepcopy(self.pub)
+        bad["identity_token_ml_dsa_65"] = ""
+        with self.assertRaises(so.Refused):
+            so.build_outputs(bad, kind="soak", public_sha256="ab" * 32)
+
+    def test_deterministic_layout(self):
+        other = so.build_outputs(fake_public(), kind="soak", public_sha256="cd" * 32)
+        self.assertEqual(skeleton(so.canonical(self.out)), skeleton(so.canonical(other)))
+        self.assertEqual(so.dumps(self.out), so.dumps(json.loads(so.dumps(self.out))))
+        self.assertTrue(so.dumps(self.out).endswith("\n"))
+
+    def test_practice_is_marked_and_salted_apart(self):
+        p = so.build_outputs(self.pub, kind="practice", public_sha256="ab" * 32)
+        self.assertEqual(p["ceremony_kind"], "practice")
+        self.assertEqual(self.out["ceremony_kind"], "soak")
+        self.assertNotEqual(p["allocation"]["TOK1B_HOLDERS_JSON"]["holders"][0]["userSalt"],
+                            self.out["allocation"]["TOK1B_HOLDERS_JSON"]["holders"][0]["userSalt"])
+        self.assertTrue(p["identity"]["mldsa_kid"].startswith("citrate-practice-"))
+        self.assertEqual(p["_op_items"]["identity_mldsa_token"]["vault"], "citrate-soak-practice")
+
+    def test_no_value_looks_secret(self):
+        text = so.dumps(self.out)
+        for word in ('"priv"', '"seed"', "PRIVATE", '"storage_key"'):
+            self.assertNotIn(word, text)
+
+
+class SecretsAndImport(unittest.TestCase):
+    """The op-import templates and the identity jwks-pq.json, from a throwaway ceremony dir."""
+
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.dir = Path(self.t.name) / "ceremony"
+        (self.dir / "seeds").mkdir(parents=True)
+        (self.dir / "storage").mkdir()
+        self.pub = fake_public()
+        names = ["updater-ed25519", "updater-ml-dsa-65", "catalog-ed25519", "catalog-ml-dsa-65",
+                 "capsule-ml-dsa-65", "kyc-recovery-x-wing", "identity-token-ml-dsa-65",
+                 "paymaster-sponsor-ml-dsa-65"]
+        for lab in so.SOAK_HOLDER_LABELS:
+            s = so.slug(lab)
+            for i in range(1, 6):
+                names += [f"k3-{s}-signer-{i}-ml-dsa-65", f"k3-{s}-signer-{i}-secp256k1"]
+            for j in range(1, 4):
+                names += [f"k3-{s}-guardian-{j}-ml-dsa-65", f"k3-{s}-guardian-{j}-secp256k1"]
+        self.seeds = {}
+        for n in names:
+            b = secrets.token_bytes(32)
+            self.seeds[n] = b
+            (self.dir / "seeds" / f"{n}.seed").write_bytes(b)
+        self.storage = {}
+        for h in so.SOAK_STORAGE_HOSTS:
+            k = secrets.token_hex(32)
+            self.storage[h] = k
+            (self.dir / "storage" / f"{h}.key").write_text(k + "\n")
+        (self.dir / "public.json").write_text(json.dumps(self.pub))
+        so.write_secrets(self.dir, kind="soak")
+
+    def tearDown(self):
+        self.t.cleanup()
+
+    def test_jwks_is_identitys_format_and_owner_only(self):
+        p = self.dir / "identity" / "jwks-pq.json"
+        self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
+        j = json.loads(p.read_text())
+        (k,) = j["keys"]
+        self.assertEqual((k["kty"], k["alg"], k["use"]), ("AKP", "ML-DSA-65", "sig"))
+        pad = lambda s: s + "=" * (-len(s) % 4)  # noqa: E731
+        self.assertEqual(base64.urlsafe_b64decode(pad(k["priv"])), self.seeds["identity-token-ml-dsa-65"])
+        self.assertEqual(base64.urlsafe_b64decode(pad(k["pub"])), bytes.fromhex(self.pub["identity_token_ml_dsa_65"]))
+        out = so.build_outputs(self.pub, kind="soak", public_sha256="ab" * 32)
+        self.assertEqual(k["kid"], out["identity"]["mldsa_kid"])
+        self.assertEqual(k["pub"], out["identity"]["mldsa_pub"])
+
+    def test_every_secret_lands_in_exactly_one_vault_item(self):
+        d = self.dir / "op-import"
+        items = sorted(d.glob("*.json"))
+        titles = [json.loads(p.read_text())["title"] for p in items]
+        self.assertEqual(titles, sorted(so.vault_item_titles("soak")))
+        self.assertEqual(len(titles), 6 + 16 + 1)
+        values = []
+        for p in items:
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
+            it = json.loads(p.read_text())
+            self.assertEqual(it["category"], "SECURE_NOTE")
+            for f in it["fields"]:
+                if f.get("purpose") == "NOTES":
+                    continue
+                self.assertEqual(f["type"], "CONCEALED", f["label"])
+                self.assertRegex(f["label"], r"^[a-z0-9_]+$")
+                values.append(f["value"])
+        # The identity token seed travels only inside jwks_pq_json (its `priv`), never alone.
+        want = [b.hex() for n, b in self.seeds.items() if n != "identity-token-ml-dsa-65"]
+        want += list(self.storage.values())
+        missing = [i for i, w in enumerate(want) if w not in values]
+        self.assertEqual(missing, [], "secrets with no vault field (indices only)")
+        self.assertNotIn(self.seeds["identity-token-ml-dsa-65"].hex(), values)
+        self.assertEqual(len(values), len(want) + 1)
+        jw = (self.dir / "identity" / "jwks-pq.json").read_text()
+        self.assertIn(json.dumps(json.loads(jw), separators=(",", ":")), values)
+        # verify.tsv holds sha256 of each value, never a value.
+        tsv = (d.parent / "op-import.verify.tsv").read_text()
+        for v in values:
+            self.assertTrue(v not in tsv, "a value is in verify.tsv")
+            self.assertTrue(hashlib.sha256(v.encode()).hexdigest() in tsv, "a value hash is missing")
+        self.assertEqual(len(tsv.strip().splitlines()), len(values))
+
+    def test_notes_carry_no_secret(self):
+        for p in (self.dir / "op-import").glob("*.json"):
+            it = json.loads(p.read_text())
+            notes = [f["value"] for f in it["fields"] if f.get("purpose") == "NOTES"]
+            for n in notes:
+                for b in self.seeds.values():
+                    self.assertNotIn(b.hex(), n)
+                for k in self.storage.values():
+                    self.assertNotIn(k, n)
+
+    def test_refuses_a_missing_seed(self):
+        (self.dir / "seeds" / "k3-producer-3-guardian-2-secp256k1.seed").unlink()
+        d2 = Path(self.t.name) / "again"
+        os.rename(self.dir, d2)
+        for sub in ("identity", "op-import"):
+            for p in (d2 / sub).glob("*"):
+                p.unlink()
+            (d2 / sub).rmdir()
+        (d2 / "op-import.verify.tsv").unlink()
+        with self.assertRaises(so.Refused):
+            so.write_secrets(d2, kind="soak")
+
+
+class FillOpRefs(unittest.TestCase):
+    def test_fills_refs_by_item_id_and_refuses_ambiguity(self):
+        out = so.build_outputs(fake_public(), kind="soak", public_sha256="ab" * 32)
+        listing = [{"id": "a" * 26, "title": "soak-identity-mldsa-token", "vault": {"name": "citrate-soak"}},
+                   {"id": "b" * 26, "title": "soak-paymaster-sponsor-ml-dsa-65", "vault": {"name": "citrate-soak"}}]
+        listing += [{"id": secrets.token_hex(13), "title": t, "vault": {"name": "citrate-soak"}}
+                    for t in so.vault_item_titles("soak") if t not in {x["title"] for x in listing}]
+        filled = so.fill_op_refs(out, listing)
+        self.assertEqual(filled["op"]["identity_mldsa_token"], "op://citrate-soak/" + "a" * 26 + "/jwks_pq_json")
+        self.assertEqual(filled["op"]["aa_sponsor_signer"], "op://citrate-soak/" + "b" * 26 + "/ml_dsa_65_seed")
+        self.assertIsNone(filled["op"]["faucet"])
+        with self.assertRaises(so.Refused):  # an item missing from the vault
+            so.fill_op_refs(out, listing[1:])
+        with self.assertRaises(so.Refused):  # two items with one title
+            so.fill_op_refs(out, listing + [dict(listing[0], id="c" * 26)])
+        with self.assertRaises(so.Refused):  # practice outputs never take a citrate-soak listing
+            so.fill_op_refs(so.build_outputs(fake_public(), kind="practice", public_sha256="ab" * 32), listing)
+        with self.assertRaises(so.Refused):  # a listing that carries field values is refused
+            so.fill_op_refs(out, [dict(x, fields=[{"value": "x"}]) for x in listing])
+
+    def test_cli_never_prints_a_listing_value(self):
+        with tempfile.TemporaryDirectory() as t:
+            o = Path(t) / "out.json"
+            o.write_text(so.dumps(so.build_outputs(fake_public(), kind="soak", public_sha256="ab" * 32)))
+            lst = Path(t) / "list.json"
+            lst.write_text(json.dumps([{"id": secrets.token_hex(13), "title": x, "vault": {"name": "citrate-soak"}}
+                                       for x in so.vault_item_titles("soak")]))
+            r = subprocess.run([sys.executable, str(HERE / "soak_outputs.py"), "fill-op-refs", str(o), str(lst)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("op refs filled: 2", r.stdout)
+            self.assertRegex(json.loads(o.read_text())["op"]["identity_mldsa_token"], r"^op://citrate-soak/[0-9a-f]{26}/jwks_pq_json$")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

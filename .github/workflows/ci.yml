@@ -58,10 +58,15 @@ jobs:
       - name: Vendored vectors match vectors/SOURCES.md
         run: scripts/check-vectors.sh
       # L9-WP18 (owner decision 2026-12-07): the 0.6.0 key ceremony, dry-run with throwaway keys.
+      # Node 24 (OpenSSL 3.5 ML-DSA) checks the soak sitting's identity jwks-pq.json loads in the
+      # identity runtime (owner round 7 items 4 and 7); CEREMONY_NODE makes that check mandatory.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
       - name: Key ceremony dry run (throwaway keys)
         run: |
           cargo build --locked --example release-sign --features sign
-          bash scripts/ceremony/pq-key-ceremony.test.sh target/debug/examples/release-sign
+          CEREMONY_NODE="$(command -v node)" bash scripts/ceremony/pq-key-ceremony.test.sh target/debug/examples/release-sign
       # libcrux had many RustSec advisories in 2026: every libcrux crate is an exact (=) pin, so a
       # version moves only in a reviewed PR (cargo-deny and cargo-audit below gate advisories).
       - name: libcrux crates are exact pins
