@@ -71,9 +71,10 @@ def fake_public(labels=None):
     labels = labels or so.SOAK_HOLDER_LABELS
     k3 = {}
     for lab in labels:
+        n, t = (1, 1) if lab == "role:InitialAttestor" else (5, 3)
         k3[lab] = {
-            "mode": "hybrid", "threshold": 3, "guardian_threshold": 2, "recovery_delay_s": 1209600,
-            "signers": [{"index": i, "pq": fake_pair(), "classical": fake_classical()} for i in range(1, 6)],
+            "mode": "hybrid", "threshold": t, "guardian_threshold": 2, "recovery_delay_s": 1209600,
+            "signers": [{"index": i, "pq": fake_pair(), "classical": fake_classical()} for i in range(1, n + 1)],
             "guardians": [{"index": j, "pq": fake_pair(), "classical": fake_classical()} for j in range(1, 4)],
         }
     return {
@@ -86,6 +87,7 @@ def fake_public(labels=None):
         "identity_kyc_pq_recovery_pubkey_b64": base64.b64encode(secrets.token_bytes(1216)).decode(),
         "identity_token_ml_dsa_65": secrets.token_hex(1952),
         "paymaster_sponsor_ml_dsa_65": fake_pair(),
+        "identity_kyc_dedup_key_id": secrets.token_hex(16),
         "k3_genesis_accounts": k3,
         "producer_storage_key_ids": {h: secrets.token_hex(16) for h in so.SOAK_STORAGE_HOSTS},
     }
@@ -140,8 +142,11 @@ class PublicOutputs(unittest.TestCase):
         for h in self.out["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
             lab = h["label"]
             src = self.pub["k3_genesis_accounts"][lab]
-            self.assertEqual((h["threshold"], h["mode"], h["guardianThreshold"], h["recoveryDelay"]), (3, 1, 2, 1209600))
-            self.assertEqual(len(h["signers"]), 5)
+            # role:InitialAttestor: ONE hybrid signer pair (the identity service's SBT attestor key),
+            # threshold 1 (lead decision 2026-12-09T12:39:58Z (2)); every other holder 3-of-5.
+            n, t = (1, 1) if lab == "role:InitialAttestor" else (5, 3)
+            self.assertEqual((h["threshold"], h["mode"], h["guardianThreshold"], h["recoveryDelay"]), (t, 1, 2, 1209600))
+            self.assertEqual(len(h["signers"]), n)
             self.assertEqual(len(h["guardians"]), 3)
             # Sorted strictly ascending (PQAccount InvalidConfig 2 / 7), co-signers aligned per pair.
             self.assertEqual(h["signers"], sorted(set(h["signers"])))
@@ -152,6 +157,27 @@ class PublicOutputs(unittest.TestCase):
             self.assertEqual([gpairs[g] for g in h["guardians"]], h["guardianCosigners"])
             self.assertEqual(h["userSalt"], so.user_salt(lab, "soak"))
             self.assertRegex(h["userSalt"], r"^0x[0-9a-f]{64}$")
+
+    def test_attestor_policy_is_fixed_per_label(self):
+        a = self.out["identity"]["sbt_attestor"]
+        src = self.pub["k3_genesis_accounts"]["role:InitialAttestor"]["signers"][0]
+        self.assertEqual(a, {"account_label": "role:InitialAttestor", "signer_index": 0,
+                             "ml_dsa_65_keccak256": "0x" + src["pq"]["keccak256"],
+                             "cosigner": src["classical"]["address"]})
+        self.assertEqual(self.out["identity"]["kyc_dedup_key_id"], self.pub["identity_kyc_dedup_key_id"])
+        # The attestor cannot be cut as 3-of-5, and no other holder as threshold 1.
+        bad = copy.deepcopy(self.pub)
+        bad["k3_genesis_accounts"]["role:InitialAttestor"] = copy.deepcopy(bad["k3_genesis_accounts"]["RESERVE_A"])
+        with self.assertRaises(so.Refused):
+            so.build_outputs(bad, kind="soak", public_sha256="ab" * 32)
+        bad = copy.deepcopy(self.pub)
+        bad["k3_genesis_accounts"]["role:Guardian"] = copy.deepcopy(self.pub["k3_genesis_accounts"]["role:InitialAttestor"])
+        with self.assertRaises(so.Refused):
+            so.build_outputs(bad, kind="soak", public_sha256="ab" * 32)
+        bad = copy.deepcopy(self.pub)
+        bad["identity_kyc_dedup_key_id"] = "zz"
+        with self.assertRaises(so.Refused):
+            so.build_outputs(bad, kind="soak", public_sha256="ab" * 32)
 
     def test_refuses_a_reused_key(self):
         bad = copy.deepcopy(self.pub)
@@ -207,10 +233,10 @@ class SecretsAndImport(unittest.TestCase):
         self.pub = fake_public()
         names = ["updater-ed25519", "updater-ml-dsa-65", "catalog-ed25519", "catalog-ml-dsa-65",
                  "capsule-ml-dsa-65", "kyc-recovery-x-wing", "identity-token-ml-dsa-65",
-                 "paymaster-sponsor-ml-dsa-65"]
+                 "paymaster-sponsor-ml-dsa-65", "kyc-dedup-hmac"]
         for lab in so.SOAK_HOLDER_LABELS:
             s = so.slug(lab)
-            for i in range(1, 6):
+            for i in range(1, (2 if lab == "role:InitialAttestor" else 6)):
                 names += [f"k3-{s}-signer-{i}-ml-dsa-65", f"k3-{s}-signer-{i}-secp256k1"]
             for j in range(1, 4):
                 names += [f"k3-{s}-guardian-{j}-ml-dsa-65", f"k3-{s}-guardian-{j}-secp256k1"]
@@ -224,6 +250,7 @@ class SecretsAndImport(unittest.TestCase):
             k = secrets.token_hex(32)
             self.storage[h] = k
             (self.dir / "storage" / f"{h}.key").write_text(k + "\n")
+        self.pub["identity_kyc_dedup_key_id"] = so.dedup_key_id(self.seeds["kyc-dedup-hmac"])
         (self.dir / "public.json").write_text(json.dumps(self.pub))
         so.write_secrets(self.dir, kind="soak")
 
@@ -248,7 +275,7 @@ class SecretsAndImport(unittest.TestCase):
         items = sorted(d.glob("*.json"))
         titles = [json.loads(p.read_text())["title"] for p in items]
         self.assertEqual(titles, sorted(so.vault_item_titles("soak")))
-        self.assertEqual(len(titles), 6 + 16 + 1)
+        self.assertEqual(len(titles), 6 + 16 + 1 + 1)
         values = []
         for p in items:
             self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
@@ -276,6 +303,37 @@ class SecretsAndImport(unittest.TestCase):
             self.assertTrue(hashlib.sha256(v.encode()).hexdigest() in tsv, "a value hash is missing")
         self.assertEqual(len(tsv.strip().splitlines()), len(values))
 
+    def test_identity_host_files_are_0400_and_exactly_the_keys(self):
+        # Lead decision 2026-12-09T12:39:58Z: the identity host gets the KYC dedup HMAC key and the
+        # SBT attestor signer pair as 0400 files (identity#88 KYC_DEDUP_KEY_REF, identity#87
+        # SBT_ATTESTOR_MLDSA_SEED_FILE / SBT_ATTESTOR_SECP_KEY_FILE).
+        d = self.dir / "identity"
+        want = {"kyc-dedup.key": "kyc-dedup-hmac",
+                "sbt-attestor-mldsa.seed": "k3-role-initialattestor-signer-1-ml-dsa-65",
+                "sbt-attestor-secp.key": "k3-role-initialattestor-signer-1-secp256k1"}
+        for f, seed in want.items():
+            p = d / f
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o400, f)
+            self.assertEqual(p.read_bytes(), self.seeds[seed], f)
+        it = json.loads((self.dir / "op-import" / "soak-kyc-dedup-key.json").read_text())
+        vals = {f["label"]: f["value"] for f in it["fields"] if f.get("purpose") != "NOTES"}
+        self.assertEqual(vals, {"hmac_key": self.seeds["kyc-dedup-hmac"].hex()})
+
+    def test_refuses_a_dedup_key_that_is_not_the_public_id(self):
+        d2 = Path(self.t.name) / "again2"
+        os.rename(self.dir, d2)
+        for sub in ("identity", "op-import"):
+            for p in (d2 / sub).glob("*"):
+                os.chmod(p, 0o600)
+                p.unlink()
+            (d2 / sub).rmdir()
+        (d2 / "op-import.verify.tsv").unlink()
+        pub = json.loads((d2 / "public.json").read_text())
+        pub["identity_kyc_dedup_key_id"] = so.dedup_key_id(secrets.token_bytes(32))
+        (d2 / "public.json").write_text(json.dumps(pub))
+        with self.assertRaises(so.Refused):
+            so.write_secrets(d2, kind="soak")
+
     def test_notes_carry_no_secret(self):
         for p in (self.dir / "op-import").glob("*.json"):
             it = json.loads(p.read_text())
@@ -292,6 +350,7 @@ class SecretsAndImport(unittest.TestCase):
         os.rename(self.dir, d2)
         for sub in ("identity", "op-import"):
             for p in (d2 / sub).glob("*"):
+                os.chmod(p, 0o600)
                 p.unlink()
             (d2 / sub).rmdir()
         (d2 / "op-import.verify.tsv").unlink()

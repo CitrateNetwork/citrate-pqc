@@ -50,6 +50,33 @@ PRODUCER_HOSTS = {f"citrate-prod-{i}": f"producer:{i - 1}" for i in range(1, 8)}
 K3_SIGNERS, K3_GUARDIANS = 5, 3
 K3_THRESHOLD, K3_GUARDIAN_THRESHOLD, K3_RECOVERY_DELAY_S = 3, 2, 14 * 86400
 MODE_HYBRID = 1  # PQAccount.Mode.HYBRID
+# Lead decision 2026-12-09T12:39:58Z (2): role:InitialAttestor is a hybrid PQAccount with ONE
+# signer pair (threshold 1) = the identity service's SBT attestor key (identity#87), so the
+# service can send mintByAttestor alone. Contained: it can only mint SBTs, sponsored and
+# rate-limited, one per person tag. Guardians stay 3 hybrid pairs, 2 of 3.
+ATTESTOR_LABEL = "role:InitialAttestor"
+ATTESTOR_SIGNERS, ATTESTOR_THRESHOLD = 1, 1
+
+
+def signer_policy(label: str) -> tuple[int, int]:
+    """(signer pairs, threshold) of a soak holder."""
+    return (ATTESTOR_SIGNERS, ATTESTOR_THRESHOLD) if label == ATTESTOR_LABEL else (K3_SIGNERS, K3_THRESHOLD)
+
+
+# The KYC dedup HMAC key (lead decision (1)): 32 CSPRNG bytes, seeds/kyc-dedup-hmac.seed; the
+# identity host reads it as a 0400 file (identity#88 KYC_DEDUP_KEY_REF=file:///...).
+DEDUP_SEED = "kyc-dedup-hmac"
+# identity/ files for the identity host, 0400: file name -> seed name.
+IDENTITY_HOST_FILES = {
+    "kyc-dedup.key": DEDUP_SEED,
+    "sbt-attestor-mldsa.seed": "k3-role-initialattestor-signer-1-ml-dsa-65",
+    "sbt-attestor-secp.key": "k3-role-initialattestor-signer-1-secp256k1",
+}
+
+
+def dedup_key_id(key: bytes) -> str:
+    """Public id of the dedup key (a hash, no key material), like the storage key ids."""
+    return hashlib.sha256(b"citrate-kyc-dedup-key-id/v1:" + key.hex().encode()).hexdigest()[:32]
 
 # The cutover template's keys (ceremony_outputs.template.json, 2026-12-09). Values this sitting
 # does not produce stay null; the GENESIS-NODE lane / go day fill them.
@@ -118,17 +145,22 @@ def _items(kind: str) -> list[tuple[str, str, list[tuple[str, tuple]]]]:
          [("jwks_pq_json", ("jwks",))]),
         (_title(kind, "paymaster-sponsor-ml-dsa-65"), "Tok1bVerifyingPaymaster sponsor key (sponsorship service). Public: TOK1B_PAYMASTER_SPONSOR_PK_HASH.",
          [("ml_dsa_65_seed", ("seed", "paymaster-sponsor-ml-dsa-65"))]),
+        (_title(kind, "kyc-dedup-key"), "KYC dedup HMAC key (256-bit) for the identity host ONLY (KYC_DEDUP_KEY_REF file, 0400). Public: identity.kyc_dedup_key_id.",
+         [("hmac_key", ("seed", DEDUP_SEED))]),
     ]
     for lab in SOAK_HOLDER_LABELS:
         s = slug(lab)
         fields = []
-        for i in range(1, K3_SIGNERS + 1):
+        n_signers, thr = signer_policy(lab)
+        for i in range(1, n_signers + 1):
             fields += [(f"signer_{i}_ml_dsa_65_seed", ("seed", f"k3-{s}-signer-{i}-ml-dsa-65")),
                        (f"signer_{i}_secp256k1_seed", ("seed", f"k3-{s}-signer-{i}-secp256k1"))]
         for j in range(1, K3_GUARDIANS + 1):
             fields += [(f"guardian_{j}_ml_dsa_65_seed", ("seed", f"k3-{s}-guardian-{j}-ml-dsa-65")),
                        (f"guardian_{j}_secp256k1_seed", ("seed", f"k3-{s}-guardian-{j}-secp256k1"))]
-        its.append((_title(kind, f"k3-{s}"), f"PQAccount {lab}: 5 hybrid signer pairs (3 of 5) + 3 hybrid guardian pairs (2 of 3), 14-day recovery.", fields))
+        what = ("1 hybrid signer pair (threshold 1) = the identity service's SBT attestor key (0400 files on the identity host)"
+                if lab == ATTESTOR_LABEL else f"{n_signers} hybrid signer pairs ({thr} of {n_signers})")
+        its.append((_title(kind, f"k3-{s}"), f"PQAccount {lab}: {what} + 3 hybrid guardian pairs (2 of 3), 14-day recovery.", fields))
     its.append((_title(kind, "storage-keys"), "Node at-rest keys (CITRATE_STORAGE_KEY_FILE, 0600), one field per host.",
                 [(h.replace("-", "_"), ("storage", h)) for h in SOAK_STORAGE_HOSTS]))
     return its
@@ -158,13 +190,14 @@ def _addr(v, what: str) -> str:
 
 
 def _holder(label: str, a: dict, kind: str) -> dict:
+    n_signers, thr = signer_policy(label)
     if (a.get("mode"), a.get("threshold"), a.get("guardian_threshold"), a.get("recovery_delay_s")) != (
-            "hybrid", K3_THRESHOLD, K3_GUARDIAN_THRESHOLD, K3_RECOVERY_DELAY_S):
-        raise Refused(f"{label}: policy is not hybrid 3-of-5 / 2-of-3 / 14 days")
+            "hybrid", thr, K3_GUARDIAN_THRESHOLD, K3_RECOVERY_DELAY_S):
+        raise Refused(f"{label}: policy is not hybrid {thr}-of-{n_signers} / 2-of-3 / 14 days")
     sig, gua = a.get("signers") or [], a.get("guardians") or []
-    if [s.get("index") for s in sig] != list(range(1, K3_SIGNERS + 1)) or \
+    if [s.get("index") for s in sig] != list(range(1, n_signers + 1)) or \
             [g.get("index") for g in gua] != list(range(1, K3_GUARDIANS + 1)):
-        raise Refused(f"{label}: want 5 signers and 3 guardians")
+        raise Refused(f"{label}: want {n_signers} signers and 3 guardians")
 
     def pair(p, what):
         _hexlen(p["pq"]["ml_dsa_65"], MLDSA65_PK, f"{what} ML-DSA-65")
@@ -179,7 +212,7 @@ def _holder(label: str, a: dict, kind: str) -> dict:
         "userSalt": user_salt(label, kind),
         "signers": [h for h, _ in s_pairs],
         "signerCosigners": [c for _, c in s_pairs],
-        "threshold": K3_THRESHOLD,
+        "threshold": thr,
         "mode": MODE_HYBRID,
         "guardians": [h for h, _ in g_pairs],
         "guardianCosigners": [c for _, c in g_pairs],
@@ -203,12 +236,16 @@ def build_outputs(pub: dict, kind: str, public_sha256: str) -> dict:
     pm = pub.get("paymaster_sponsor_ml_dsa_65") or {}
     pm_pk = _hexlen(pm.get("ml_dsa_65"), MLDSA65_PK, "paymaster sponsor ML-DSA-65")
     pm_h = _hexlen(pm.get("keccak256"), 32, "paymaster sponsor keccak256")
+    dedup_id = pub.get("identity_kyc_dedup_key_id")
+    if not isinstance(dedup_id, str) or not re.fullmatch(r"[0-9a-f]{32}", dedup_id):
+        raise Refused("KYC dedup key id: not 32 lower-case hex characters")
 
     k3 = pub.get("k3_genesis_accounts") or {}
     if set(k3) != set(SOAK_HOLDER_LABELS):
         miss, extra = sorted(set(SOAK_HOLDER_LABELS) - set(k3)), sorted(set(k3) - set(SOAK_HOLDER_LABELS))
         raise Refused(f"PQAccount roles: missing {miss}, unexpected {extra}")
     holders = [_holder(lab, k3[lab], kind) for lab in SOAK_HOLDER_LABELS]
+    att = k3[ATTESTOR_LABEL]["signers"][0]
 
     # Every key in the sitting is its own: no ML-DSA key, no classical key reused anywhere.
     pq_keys = [rk["updater"]["ml_dsa_65"], rk["catalog"]["ml_dsa_65"], cap, idpk.hex(), pm_pk]
@@ -248,6 +285,15 @@ def build_outputs(pub: dict, kind: str, public_sha256: str) -> dict:
             "mldsa_pub": b64url(idpk),
             "pq_pin": f"{kid}:{b64url(idpk)}",
             "kyc_pq_recovery_pubkey_b64": kyc,
+            "kyc_dedup_key_id": dedup_id,
+            # identity#87: SBT_ATTESTOR_ACCOUNT = the factory address of this holder (book),
+            # signer slot 0 (its only signer) = the 0400 seed files on the identity host.
+            "sbt_attestor": {
+                "account_label": ATTESTOR_LABEL,
+                "signer_index": 0,
+                "ml_dsa_65_keccak256": "0x" + att["pq"]["keccak256"],
+                "cosigner": att["classical"]["address"],
+            },
         },
         "models": {"gemma4_e4b": None},
         "node": {k: None for k in TEMPLATE_NODE_KEYS},
@@ -308,6 +354,9 @@ def write_secrets(ceremony_dir: Path, kind: str) -> None:
             raise Refused(f"storage key for {host} is malformed")
         return v
 
+    if dedup_key_id(seed(DEDUP_SEED)) != pub.get("identity_kyc_dedup_key_id"):
+        raise Refused("the KYC dedup key does not match identity_kyc_dedup_key_id in public.json")
+    host_files = {f: seed(n) for f, n in IDENTITY_HOST_FILES.items()}
     jwks = {"keys": [{"kty": "AKP", "alg": "ML-DSA-65", "use": "sig", "kid": identity_kid(idpk, kind),
                       "pub": b64url(idpk), "priv": b64url(seed("identity-token-ml-dsa-65"))}]}
     # Resolve every value first: nothing is written unless the whole set is complete.
@@ -327,6 +376,11 @@ def write_secrets(ceremony_dir: Path, kind: str) -> None:
     for sub in ("identity", "op-import"):
         os.mkdir(d / sub, 0o700)
     _new_file(d / "identity" / "jwks-pq.json", json.dumps(jwks, indent=2) + "\n", 0o600)
+    for f, b in host_files.items():
+        fd = os.open(d / "identity" / f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(b)
+        os.chmod(d / "identity" / f, 0o400)
     tsv = []
     for title, note, vals in items:
         tmpl = {"title": title, "category": "SECURE_NOTE", "tags": [vault_name(kind)],

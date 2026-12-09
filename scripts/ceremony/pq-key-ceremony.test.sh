@@ -156,11 +156,21 @@ run "$S1" --profile soak --media-a "$T/sa" --media-b "$T/sb" >/dev/null
 run "$S2" --profile soak --media-a "$T/sc" --media-b "$T/sd" >/dev/null
 grep -q "^OVERRIDE: CEREMONY_ALLOW_ONLINE=1" "$S1/ceremony.log" && grep -q "^OVERRIDE: CEREMONY_ALLOW_SAME_DEVICE=1" "$S1/ceremony.log" \
   || { echo "FAIL: a test override was not logged"; exit 1; }
-# 8 single-role seeds (6 release/KYC + identity token + paymaster sponsor) + 16 PQAccounts x
-# (5 signer + 3 guardian) hybrid pairs = 8 + 256 seeds; 11 node hosts get a storage key.
-[ "$(ls "$S1/seeds" | wc -l | tr -d ' ')" = 264 ] || { echo "FAIL: want 264 soak seeds, got $(ls "$S1/seeds" | wc -l)"; exit 1; }
+# 9 single-role seeds (6 release/KYC + identity token + paymaster sponsor + KYC dedup HMAC key)
+# + 15 PQAccounts x (5 signer + 3 guardian) hybrid pairs + role:InitialAttestor (1 signer + 3
+# guardian pairs, lead decision 2026-12-09T12:39:58Z) = 9 + 240 + 8 seeds; 11 storage keys.
+[ "$(ls "$S1/seeds" | wc -l | tr -d ' ')" = 257 ] || { echo "FAIL: want 257 soak seeds, got $(ls "$S1/seeds" | wc -l)"; exit 1; }
 [ "$(ls "$S1/storage" | wc -l | tr -d ' ')" = 11 ] || { echo "FAIL: want 11 storage keys"; exit 1; }
-[ "$(ls "$S1/op-import" | wc -l | tr -d ' ')" = 23 ] || { echo "FAIL: want 23 vault item templates"; exit 1; }
+[ "$(ls "$S1/op-import" | wc -l | tr -d ' ')" = 24 ] || { echo "FAIL: want 24 vault item templates"; exit 1; }
+# The identity host's key files (identity#87/#88): 0400, exactly the sitting's keys.
+for f in kyc-dedup.key sbt-attestor-mldsa.seed sbt-attestor-secp.key; do
+  m=$(stat -c %a "$S1/identity/$f" 2>/dev/null || stat -f %Lp "$S1/identity/$f"); [ "$m" = 400 ] || { echo "FAIL: identity/$f mode $m"; exit 1; }
+done
+cmp -s "$S1/identity/kyc-dedup.key" "$S1/seeds/kyc-dedup-hmac.seed" && \
+  cmp -s "$S1/identity/sbt-attestor-mldsa.seed" "$S1/seeds/k3-role-initialattestor-signer-1-ml-dsa-65.seed" && \
+  cmp -s "$S1/identity/sbt-attestor-secp.key" "$S1/seeds/k3-role-initialattestor-signer-1-secp256k1.seed" \
+  || { echo "FAIL: an identity host key file is not its seed"; exit 1; }
+[ ! -e "$S1/seeds/k3-role-initialattestor-signer-2-ml-dsa-65.seed" ] || { echo "FAIL: the attestor got more than one signer"; exit 1; }
 for f in "$S1"/identity/jwks-pq.json "$S1"/op-import/*.json "$S1/op-import.verify.tsv"; do
   m=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f"); [ "$m" = 600 ] || { echo "FAIL: $f mode $m"; exit 1; }
 done
@@ -181,6 +191,11 @@ assert open(sys.argv[1]).read() == json.dumps(a, indent=1, sort_keys=True) + "\n
 assert a["ceremony_kind"] == "soak"
 labels = [h["label"] for h in a["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]]
 assert len(labels) == 16 and labels[-1] == "producer:6", labels
+for h in a["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
+    want = (1, 1) if h["label"] == "role:InitialAttestor" else (5, 3)
+    assert (len(h["signers"]), h["threshold"], len(h["guardians"]), h["guardianThreshold"]) == want + (3, 2), h["label"]
+assert a["identity"]["sbt_attestor"]["account_label"] == "role:InitialAttestor"
+assert len(a["identity"]["kyc_dedup_key_id"]) == 32
 assert a["identity"]["pq_pin"].startswith(a["identity"]["mldsa_kid"] + ":")
 assert a["release"]["core_pq_release_keys"] == json.load(open(sys.argv[3]))["core_pq_release_keys"]
 seen = set()
@@ -188,7 +203,7 @@ for h in a["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
     for k in h["signers"] + h["guardians"] + h["signerCosigners"] + h["guardianCosigners"]:
         assert k not in seen, f"a key is reused: {h['label']}"
         seen.add(k)
-assert len(seen) == 16 * 16
+assert len(seen) == 15 * 16 + 8
 PY
 # No secret byte in either public file: every seed (hex, base64, base64url), storage key and the
 # identity JWK's priv are absent from soak-ceremony-outputs.json and public.json.
@@ -203,6 +218,8 @@ for f in sorted((d / "seeds").glob("*.seed")):
 for f in sorted((d / "storage").glob("*.key")):
     needles.append(f.read_text().strip())
 needles.append(json.load(open(d / "identity" / "jwks-pq.json"))["keys"][0]["priv"])
+for f in ("kyc-dedup.key", "sbt-attestor-mldsa.seed", "sbt-attestor-secp.key"):
+    needles.append((d / "identity" / f).read_bytes().hex())
 for n in needles:
     for text in pub:
         assert n not in text and n.upper() not in text, "a secret leaked into a public file"
@@ -228,6 +245,17 @@ if [ -n "${CEREMONY_NODE:-}" ]; then
     if (!c.verify(null, m, c.createPublicKey({ key: { kty: "AKP", alg: "ML-DSA-65", pub: k.pub }, format: "jwk" }), c.sign(null, m, priv))) process.exit(1);
   ' "$S1/identity/jwks-pq.json" || { echo "FAIL: identity jwks-pq.json does not load in Node"; exit 1; }
   echo "identity jwks-pq.json loads in Node $("$CEREMONY_NODE" --version)"
+  # The SBT attestor seed loads in Node the way identity#87 loads it (PKCS#8 seed-only
+  # ML-DSA-65) and derives the role:InitialAttestor signer's public key from public.json.
+  "$CEREMONY_NODE" -e '
+    const c = require("node:crypto"), fs = require("node:fs");
+    const seed = fs.readFileSync(process.argv[1]);
+    const der = Buffer.concat([Buffer.from("3034020100300b060960864801650304031204228020", "hex"), seed]);
+    const pub = Buffer.from(c.createPrivateKey({ key: der, format: "der", type: "pkcs8" }).export({ format: "jwk" }).pub, "base64url").toString("hex");
+    const want = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).k3_genesis_accounts["role:InitialAttestor"].signers[0].pq.ml_dsa_65;
+    if (pub !== want) { console.error("FAIL: Node derives another attestor ML-DSA-65 key from the seed"); process.exit(1); }
+  ' "$S1/identity/sbt-attestor-mldsa.seed" "$S1/public.json" || { echo "FAIL: attestor seed / Node mismatch"; exit 1; }
+  echo "SBT attestor seed derives the role:InitialAttestor signer key in Node"
 fi
 # Practice runs are marked and use a separate vault + salts (never mistaken for the soak set).
 run "$T/practice" --profile soak --practice --media-a "$T/pa" --media-b "$T/pb" >/dev/null
@@ -268,7 +296,7 @@ chmod +x "$OPD/bin/op"
 opimp() { PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
 mkdir "$T/pubusb"; cp "$T/practice/soak-ceremony-outputs.json" "$T/pubusb/"
 opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" > "$T/opimp.log" 2>&1 || { echo "FAIL: import"; cat "$T/opimp.log"; exit 1; }
-grep -q "verified 275 fields, 0 mismatched" "$T/opimp.log" || { echo "FAIL: import verification"; cat "$T/opimp.log"; exit 1; }
+grep -q "verified 268 fields, 0 mismatched" "$T/opimp.log" || { echo "FAIL: import verification"; cat "$T/opimp.log"; exit 1; }
 python3 - "$T/pubusb/soak-ceremony-outputs.json" "$T/opimp.log" "$T/practice" <<'PY'
 import json, pathlib, re, sys
 o = json.load(open(sys.argv[1]))
