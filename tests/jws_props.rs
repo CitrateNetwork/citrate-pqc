@@ -4,7 +4,7 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use citrate_pqc::jws::{self, JwsError, PqPinSet};
+use citrate_pqc::jws::{self, JwsError, PqPin, PqPinSet};
 use proptest::prelude::*;
 use std::sync::OnceLock;
 
@@ -104,8 +104,9 @@ proptest! {
         let f = fixture();
         let key = f.pin.split_once(':').unwrap().1;
         let set = PqPinSet::parse(&format!(" {kid}:{key} ")).unwrap();
-        prop_assert_eq!(set.pins()[0].kid(), kid.as_str());
-        prop_assert_eq!(b64(set.pins()[0].public_key()), key);
+        let pin: &PqPin = &set.pins()[0];
+        prop_assert_eq!(pin.kid(), kid.as_str());
+        prop_assert_eq!(b64(pin.public_key()), key);
         let from_build = PqPinSet::from_build_value(Some(&format!("{kid}:{key}"))).unwrap();
         prop_assert_eq!(from_build, set);
     }

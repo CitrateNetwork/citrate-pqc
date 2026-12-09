@@ -11,7 +11,7 @@ mod common;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use citrate_pqc::jws::{self, JwsError, PqPinSet, MAX_PINS, PIN_ENV};
+use citrate_pqc::jws::{self, JwsError, PqPin, PqPinSet, MAX_PINS, PIN_ENV};
 use common::read_golden;
 use serde_json::{json, Value};
 
@@ -102,7 +102,12 @@ fn golden_node_token_verifies_under_its_pin() {
     let g = golden();
     let pins = PqPinSet::parse(g["pin"].as_str().unwrap()).unwrap();
     assert_eq!(pins.pins().len(), 1);
-    assert_eq!(pins.pins()[0].kid(), g["pq_kid"].as_str().unwrap());
+    let pin: &PqPin = &pins.pins()[0];
+    assert_eq!(pin.kid(), g["pq_kid"].as_str().unwrap());
+    let jwk_pub = URL_SAFE_NO_PAD
+        .decode(g["pq_jwk"]["pub"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(pin.public_key(), jwk_pub.as_slice());
     let compact = g["id_token"].as_str().unwrap();
     let out = jws::verify_dual_compact(
         compact,
@@ -111,7 +116,10 @@ fn golden_node_token_verifies_under_its_pin() {
         classical(true),
     )
     .unwrap();
-    assert_eq!(out.claims, compact, "the classical verifier saw exactly the compact token");
+    assert_eq!(
+        out.claims, compact,
+        "the classical verifier saw exactly the compact token"
+    );
     assert_eq!(out.pq_kid, g["pq_kid"].as_str().unwrap());
     assert_eq!(out.rsa_kid, g["rsa_kid"].as_str().unwrap());
 }
@@ -203,7 +211,10 @@ fn malformed_pins_are_refused() {
     }
     let two = PqPinSet::parse(&format!("{},{}", s.pin(), signer(2, "k2").pin())).unwrap();
     assert_eq!(two.pins().len(), 2);
-    assert!(!format!("{two:?}").contains(&key[..16]), "Debug never prints key bytes");
+    assert!(
+        !format!("{two:?}").contains(&key[..16]),
+        "Debug never prints key bytes"
+    );
 }
 
 #[test]
