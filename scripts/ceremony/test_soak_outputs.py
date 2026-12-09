@@ -159,18 +159,49 @@ class PublicOutputs(unittest.TestCase):
             self.assertEqual(fl[key]["ml_dsa_65_keccak256"], "0x" + src["pq"]["keccak256"])
             self.assertEqual(fl[key]["cosigner"], src["classical"]["address"])
             self.assertTrue(fl[key]["custody"].startswith("hot, limited authority"))
+            self.assertIs(fl[key]["funded_at_genesis"], False)
             it = self.out["_op_items"]
-            self.assertEqual(it[op_pq]["title"], "soak-k3-" + so.slug(lab))
-            self.assertEqual(it[op_pq]["field"], "signer_1_ml_dsa_65_seed")
-            self.assertEqual(it[op_ec]["field"], "signer_1_secp256k1_seed")
+            self.assertEqual(it[op_pq]["vault"], "citrate-soak-fl")
+            self.assertEqual(it[op_pq]["title"], f"soak-fl-{key}-signer")
+            self.assertEqual(it[op_pq]["field"], "ml_dsa_65_seed")
+            self.assertEqual(it[op_ec]["field"], "secp256k1_seed")
             self.assertIn(op_pq, self.out["op"])
             self.assertIn(op_ec, self.out["op"])
         self.assertIn("fl_coordinator", self.out["holders"])
         self.assertIn("fl_frl_committer", self.out["holders"])
         # The vault item says so too (the owner sees "hot" when importing).
         notes = {t: n for t, n, _ in so._items("soak")}
-        self.assertIn("hot, limited authority", notes["soak-k3-role-flcoordinator"])
-        self.assertIn("hot, limited authority", notes["soak-k3-role-flcommitter"])
+        self.assertIn("hot, limited authority", notes["soak-fl-coordinator-signer"])
+        self.assertIn("hot, limited authority", notes["soak-fl-committer-signer"])
+
+    def test_fl_signers_live_only_in_the_dedicated_fl_vault(self):
+        # REVIEWER-C2 / lead: the FL host's service account reads ONE vault holding only the two
+        # FL signer pairs; a compromised FL host must not reach any other soak secret (the FL
+        # accounts' guardians included: they are the recovery path).
+        for kind, main_v, fl_v in (("soak", "citrate-soak", "citrate-soak-fl"),
+                                   ("practice", "citrate-soak-practice", "citrate-soak-fl-practice")):
+            self.assertEqual(so.vault_name(kind), main_v)
+            self.assertEqual(so.fl_vault_name(kind), fl_v)
+            items = so._items(kind)
+            fl_items = [(t, fs) for t, _, fs in items if so.item_vault(t, kind) == fl_v]
+            self.assertEqual(sorted(t for t, _ in fl_items),
+                             sorted(so._title(kind, f"fl-{k}-signer") for k in ("coordinator", "committer")))
+            fl_seeds = {f"k3-role-fl{r}-signer-1-{a}" for r in ("coordinator", "committer") for a in ("ml-dsa-65", "secp256k1")}
+            self.assertEqual({src[1] for _, fs in fl_items for _, src in fs}, fl_seeds)
+            for t, _, fs in items:
+                if so.item_vault(t, kind) == fl_v:
+                    continue
+                self.assertEqual(so.item_vault(t, kind), main_v, t)
+                self.assertFalse({src[1] for _, src in fs if src[0] == "seed"} & fl_seeds, f"an FL signer seed is in {t}")
+            k3 = {t: [f for f, _ in fs] for t, _, fs in items}
+            for r in ("flcoordinator", "flcommitter"):
+                g = k3[so._title(kind, f"k3-role-{r}")]
+                self.assertTrue(g and all(f.startswith("guardian_") for f in g), g)
+        out = self.out
+        self.assertEqual(out["vaults"], {"main": "citrate-soak", "fl": "citrate-soak-fl"})
+        self.assertEqual({v["vault"] for v in out["vault_items"]}, {"citrate-soak", "citrate-soak-fl"})
+        self.assertEqual(sorted(v["title"] for v in out["vault_items"] if v["vault"] == "citrate-soak-fl"),
+                         ["soak-fl-committer-signer", "soak-fl-coordinator-signer"])
 
     def test_holder_configs_are_pqaccount_valid(self):
         for h in self.out["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
@@ -309,7 +340,7 @@ class SecretsAndImport(unittest.TestCase):
         items = sorted(d.glob("*.json"))
         titles = [json.loads(p.read_text())["title"] for p in items]
         self.assertEqual(titles, sorted(so.vault_item_titles("soak")))
-        self.assertEqual(len(titles), 6 + 18 + 1 + 1)
+        self.assertEqual(len(titles), 6 + 18 + 1 + 1 + 2)
         values = []
         for p in items:
             self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
@@ -397,9 +428,17 @@ class FillOpRefs(unittest.TestCase):
         out = so.build_outputs(fake_public(), kind="soak", public_sha256="ab" * 32)
         listing = [{"id": "a" * 26, "title": "soak-identity-mldsa-token", "vault": {"name": "citrate-soak"}},
                    {"id": "b" * 26, "title": "soak-paymaster-sponsor-ml-dsa-65", "vault": {"name": "citrate-soak"}}]
-        listing += [{"id": secrets.token_hex(13), "title": t, "vault": {"name": "citrate-soak"}}
+        listing += [{"id": secrets.token_hex(13), "title": t, "vault": {"name": so.item_vault(t, "soak")}}
                     for t in so.vault_item_titles("soak") if t not in {x["title"] for x in listing}]
         filled = so.fill_op_refs(out, listing)
+        fl_id = next(x["id"] for x in listing if x["title"] == "soak-fl-committer-signer")
+        self.assertEqual(filled["op"]["frl_commit"], f"op://citrate-soak-fl/{fl_id}/ml_dsa_65_seed")
+        self.assertEqual(filled["op"]["frl_commit_cosigner"], f"op://citrate-soak-fl/{fl_id}/secp256k1_seed")
+        with self.assertRaises(so.Refused):  # an FL signer item imported into the main vault
+            so.fill_op_refs(out, [dict(x, vault={"name": "citrate-soak"}) for x in listing])
+        with self.assertRaises(so.Refused):  # a main-vault item imported into the FL vault
+            so.fill_op_refs(out, [dict(x, vault={"name": "citrate-soak-fl"}) if x["title"] == "soak-storage-keys" else x
+                                  for x in listing])
         self.assertEqual(filled["op"]["identity_mldsa_token"], "op://citrate-soak/" + "a" * 26 + "/jwks_pq_json")
         self.assertEqual(filled["op"]["aa_sponsor_signer"], "op://citrate-soak/" + "b" * 26 + "/ml_dsa_65_seed")
         self.assertIsNone(filled["op"]["faucet"])
@@ -417,7 +456,7 @@ class FillOpRefs(unittest.TestCase):
             o = Path(t) / "out.json"
             o.write_text(so.dumps(so.build_outputs(fake_public(), kind="soak", public_sha256="ab" * 32)))
             lst = Path(t) / "list.json"
-            lst.write_text(json.dumps([{"id": secrets.token_hex(13), "title": x, "vault": {"name": "citrate-soak"}}
+            lst.write_text(json.dumps([{"id": secrets.token_hex(13), "title": x, "vault": {"name": so.item_vault(x, "soak")}}
                                        for x in so.vault_item_titles("soak")]))
             r = subprocess.run([sys.executable, str(HERE / "soak_outputs.py"), "fill-op-refs", str(o), str(lst)],
                                capture_output=True, text=True)

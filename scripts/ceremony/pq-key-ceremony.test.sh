@@ -162,7 +162,7 @@ grep -q "^OVERRIDE: CEREMONY_ALLOW_ONLINE=1" "$S1/ceremony.log" && grep -q "^OVE
 # 2026-12-09T12:39:58Z and G-16) = 9 + 240 + 24 seeds; 11 storage keys.
 [ "$(ls "$S1/seeds" | wc -l | tr -d ' ')" = 273 ] || { echo "FAIL: want 273 soak seeds, got $(ls "$S1/seeds" | wc -l)"; exit 1; }
 [ "$(ls "$S1/storage" | wc -l | tr -d ' ')" = 11 ] || { echo "FAIL: want 11 storage keys"; exit 1; }
-[ "$(ls "$S1/op-import" | wc -l | tr -d ' ')" = 26 ] || { echo "FAIL: want 26 vault item templates"; exit 1; }
+[ "$(ls "$S1/op-import" | wc -l | tr -d ' ')" = 28 ] || { echo "FAIL: want 28 vault item templates"; exit 1; }
 # The identity host's key files (identity#87/#88): 0400, exactly the sitting's keys.
 for f in kyc-dedup.key sbt-attestor-mldsa.seed sbt-attestor-secp.key; do
   m=$(stat -c %a "$S1/identity/$f" 2>/dev/null || stat -f %Lp "$S1/identity/$f"); [ "$m" = 400 ] || { echo "FAIL: identity/$f mode $m"; exit 1; }
@@ -299,10 +299,23 @@ if a[:1] == ["read"]:
 sys.exit(2)
 OPPY
 chmod +x "$OPD/bin/op"
-opimp() { PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
+opimp() { PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice,citrate-soak-fl,citrate-soak-fl-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
 mkdir "$T/pubusb"; cp "$T/practice/soak-ceremony-outputs.json" "$T/pubusb/"
 opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" > "$T/opimp.log" 2>&1 || { echo "FAIL: import"; cat "$T/opimp.log"; exit 1; }
 grep -q "verified 284 fields, 0 mismatched" "$T/opimp.log" || { echo "FAIL: import verification"; cat "$T/opimp.log"; exit 1; }
+# The FL vault holds exactly the two FL signer pairs and nothing else; no FL signer value is in
+# the main vault (REVIEWER-C2: the FL host's service account is scoped to the FL vault alone).
+python3 - "$OPD/state" "$T/practice/seeds" <<'PY'
+import json, pathlib, sys
+st, seeds = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+fl = {(seeds / f"k3-role-fl{r}-signer-1-{a}.seed").read_bytes().hex() for r in ("coordinator", "committer") for a in ("ml-dsa-65", "secp256k1")}
+vals = lambda v: [f["value"] for p in sorted((st / v).glob("*.json")) for f in json.loads(p.read_text())["fields"] if f.get("type") == "CONCEALED"]
+fl_items = sorted(json.loads(p.read_text())["title"] for p in (st / "citrate-soak-fl-practice").glob("*.json"))
+assert fl_items == ["practice-soak-fl-committer-signer", "practice-soak-fl-coordinator-signer"], fl_items
+assert sorted(vals("citrate-soak-fl-practice")) == sorted(fl), "the FL vault holds something other than the FL signer pairs"
+assert not fl & set(vals("citrate-soak-practice")), "an FL signer is in the main vault"
+print("FL vault: exactly the two FL signer pairs")
+PY
 python3 - "$T/pubusb/soak-ceremony-outputs.json" "$T/opimp.log" "$T/practice" <<'PY'
 import json, pathlib, re, sys
 o = json.load(open(sys.argv[1]))
@@ -314,6 +327,12 @@ for f in pathlib.Path(sys.argv[3], "seeds").glob("*.seed"):
     assert f.read_bytes().hex() not in log, "the import printed a secret"
 PY
 if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: imported twice into one vault"; exit 1; fi
+# A missing FL vault refuses before any item is created.
+rm -rf "$OPD/state"/*
+if PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice" bash "$(dirname "$0")/soak-op-import.sh" "$T/pa" "$T/practice/soak-ceremony-outputs.json" >/dev/null 2>&1; then
+  echo "FAIL: imported without the dedicated FL vault"; exit 1
+fi
+[ -z "$(ls -A "$OPD/state")" ] || { echo "FAIL: a refused import (no FL vault) created items"; exit 1; }
 if opimp "$T/pa" "$S1/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: a practice medium imported under soak outputs"; exit 1; fi
 rm -rf "$OPD/state"/*; f1="$(ls "$T/pb/op-import"/*.json | head -1)"; chmod u+w "$f1"; printf ' ' >> "$f1"
 if opimp "$T/pb" "$T/practice/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: a tampered medium was imported"; exit 1; fi
