@@ -157,11 +157,12 @@ run "$S2" --profile soak --media-a "$T/sc" --media-b "$T/sd" >/dev/null
 grep -q "^OVERRIDE: CEREMONY_ALLOW_ONLINE=1" "$S1/ceremony.log" && grep -q "^OVERRIDE: CEREMONY_ALLOW_SAME_DEVICE=1" "$S1/ceremony.log" \
   || { echo "FAIL: a test override was not logged"; exit 1; }
 # 9 single-role seeds (6 release/KYC + identity token + paymaster sponsor + KYC dedup HMAC key)
-# + 15 PQAccounts x (5 signer + 3 guardian) hybrid pairs + role:InitialAttestor (1 signer + 3
-# guardian pairs, lead decision 2026-12-09T12:39:58Z) = 9 + 240 + 8 seeds; 11 storage keys.
-[ "$(ls "$S1/seeds" | wc -l | tr -d ' ')" = 257 ] || { echo "FAIL: want 257 soak seeds, got $(ls "$S1/seeds" | wc -l)"; exit 1; }
+# + 15 PQAccounts x (5 signer + 3 guardian) hybrid pairs + 3 hot signers (role:InitialAttestor,
+# role:FLCoordinator, role:FLCommitter: 1 signer + 3 guardian pairs each, lead decisions
+# 2026-12-09T12:39:58Z and G-16) = 9 + 240 + 24 seeds; 11 storage keys.
+[ "$(ls "$S1/seeds" | wc -l | tr -d ' ')" = 273 ] || { echo "FAIL: want 273 soak seeds, got $(ls "$S1/seeds" | wc -l)"; exit 1; }
 [ "$(ls "$S1/storage" | wc -l | tr -d ' ')" = 11 ] || { echo "FAIL: want 11 storage keys"; exit 1; }
-[ "$(ls "$S1/op-import" | wc -l | tr -d ' ')" = 24 ] || { echo "FAIL: want 24 vault item templates"; exit 1; }
+[ "$(ls "$S1/op-import" | wc -l | tr -d ' ')" = 26 ] || { echo "FAIL: want 26 vault item templates"; exit 1; }
 # The identity host's key files (identity#87/#88): 0400, exactly the sitting's keys.
 for f in kyc-dedup.key sbt-attestor-mldsa.seed sbt-attestor-secp.key; do
   m=$(stat -c %a "$S1/identity/$f" 2>/dev/null || stat -f %Lp "$S1/identity/$f"); [ "$m" = 400 ] || { echo "FAIL: identity/$f mode $m"; exit 1; }
@@ -170,7 +171,10 @@ cmp -s "$S1/identity/kyc-dedup.key" "$S1/seeds/kyc-dedup-hmac.seed" && \
   cmp -s "$S1/identity/sbt-attestor-mldsa.seed" "$S1/seeds/k3-role-initialattestor-signer-1-ml-dsa-65.seed" && \
   cmp -s "$S1/identity/sbt-attestor-secp.key" "$S1/seeds/k3-role-initialattestor-signer-1-secp256k1.seed" \
   || { echo "FAIL: an identity host key file is not its seed"; exit 1; }
-[ ! -e "$S1/seeds/k3-role-initialattestor-signer-2-ml-dsa-65.seed" ] || { echo "FAIL: the attestor got more than one signer"; exit 1; }
+for h in initialattestor flcoordinator flcommitter; do
+  [ -e "$S1/seeds/k3-role-$h-signer-1-ml-dsa-65.seed" ] && [ ! -e "$S1/seeds/k3-role-$h-signer-2-ml-dsa-65.seed" ] \
+    || { echo "FAIL: hot signer role:$h does not have exactly one signer"; exit 1; }
+done
 for f in "$S1"/identity/jwks-pq.json "$S1"/op-import/*.json "$S1/op-import.verify.tsv"; do
   m=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f"); [ "$m" = 600 ] || { echo "FAIL: $f mode $m"; exit 1; }
 done
@@ -190,9 +194,10 @@ assert sk(a) == sk(b), "outputs layout differs run to run"
 assert open(sys.argv[1]).read() == json.dumps(a, indent=1, sort_keys=True) + "\n", "outputs not canonical"
 assert a["ceremony_kind"] == "soak"
 labels = [h["label"] for h in a["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]]
-assert len(labels) == 16 and labels[-1] == "producer:6", labels
+assert len(labels) == 18 and labels[-1] == "producer:6", labels
+assert "role:FLCoordinator" in labels and "role:FLCommitter" in labels
 for h in a["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
-    want = (1, 1) if h["label"] == "role:InitialAttestor" else (5, 3)
+    want = (1, 1) if h["label"] in ("role:InitialAttestor", "role:FLCoordinator", "role:FLCommitter") else (5, 3)
     assert (len(h["signers"]), h["threshold"], len(h["guardians"]), h["guardianThreshold"]) == want + (3, 2), h["label"]
 assert a["identity"]["sbt_attestor"]["account_label"] == "role:InitialAttestor"
 assert len(a["identity"]["kyc_dedup_key_id"]) == 32
@@ -203,7 +208,8 @@ for h in a["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
     for k in h["signers"] + h["guardians"] + h["signerCosigners"] + h["guardianCosigners"]:
         assert k not in seen, f"a key is reused: {h['label']}"
         seen.add(k)
-assert len(seen) == 15 * 16 + 8
+assert len(seen) == 15 * 16 + 3 * 8
+assert a["fl"]["coordinator"]["account_label"] == "role:FLCoordinator" and a["fl"]["committer"]["account_label"] == "role:FLCommitter"
 PY
 # No secret byte in either public file: every seed (hex, base64, base64url), storage key and the
 # identity JWK's priv are absent from soak-ceremony-outputs.json and public.json.
@@ -296,7 +302,7 @@ chmod +x "$OPD/bin/op"
 opimp() { PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
 mkdir "$T/pubusb"; cp "$T/practice/soak-ceremony-outputs.json" "$T/pubusb/"
 opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" > "$T/opimp.log" 2>&1 || { echo "FAIL: import"; cat "$T/opimp.log"; exit 1; }
-grep -q "verified 268 fields, 0 mismatched" "$T/opimp.log" || { echo "FAIL: import verification"; cat "$T/opimp.log"; exit 1; }
+grep -q "verified 284 fields, 0 mismatched" "$T/opimp.log" || { echo "FAIL: import verification"; cat "$T/opimp.log"; exit 1; }
 python3 - "$T/pubusb/soak-ceremony-outputs.json" "$T/opimp.log" "$T/practice" <<'PY'
 import json, pathlib, re, sys
 o = json.load(open(sys.argv[1]))

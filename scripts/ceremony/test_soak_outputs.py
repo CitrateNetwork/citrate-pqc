@@ -58,6 +58,9 @@ def skeleton(d):
     return type(d).__name__
 
 
+HOT = ("role:InitialAttestor", "role:FLCoordinator", "role:FLCommitter")
+
+
 def fake_pair():
     return {"ml_dsa_65": secrets.token_hex(1952), "keccak256": secrets.token_hex(32)}
 
@@ -71,7 +74,7 @@ def fake_public(labels=None):
     labels = labels or so.SOAK_HOLDER_LABELS
     k3 = {}
     for lab in labels:
-        n, t = (1, 1) if lab == "role:InitialAttestor" else (5, 3)
+        n, t = (1, 1) if lab in HOT else (5, 3)
         k3[lab] = {
             "mode": "hybrid", "threshold": t, "guardian_threshold": 2, "recovery_delay_s": 1209600,
             "signers": [{"index": i, "pq": fake_pair(), "classical": fake_classical()} for i in range(1, n + 1)],
@@ -113,9 +116,10 @@ class PublicOutputs(unittest.TestCase):
     def test_every_role_is_present(self):
         h = self.out["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]
         self.assertEqual([x["label"] for x in h], list(so.SOAK_HOLDER_LABELS))
-        self.assertEqual(len(so.SOAK_HOLDER_LABELS), 16)
+        self.assertEqual(len(so.SOAK_HOLDER_LABELS), 18)
         for need in ("RESERVE_A", "RESERVE_B", "RESERVE_C", "beneficiary:TeamVesting", "role:Guardian",
-                     "role:Emergency", "role:Orchestrator", "role:InitialAttestor", "role:PaymasterOwner"):
+                     "role:Emergency", "role:Orchestrator", "role:InitialAttestor", "role:PaymasterOwner",
+                     "role:FLCoordinator", "role:FLCommitter"):
             self.assertIn(need, so.SOAK_HOLDER_LABELS)
         for i in range(7):
             self.assertIn(f"producer:{i}", so.SOAK_HOLDER_LABELS)
@@ -136,7 +140,37 @@ class PublicOutputs(unittest.TestCase):
         self.assertEqual(a["TOK1B_PAYMASTER_SPONSOR_PK_HASH"], "0x" + self.pub["paymaster_sponsor_ml_dsa_65"]["keccak256"])
         self.assertEqual(sorted(self.out["producer_storage_key_ids"]), sorted(so.SOAK_STORAGE_HOSTS))
         # The op refs this sitting creates are named (filled by fill-op-refs after the import).
-        self.assertEqual(set(self.out["_op_items"]), {"identity_mldsa_token", "aa_sponsor_signer"})
+        self.assertEqual(set(self.out["_op_items"]), {"identity_mldsa_token", "aa_sponsor_signer",
+                                                      "fl_coordinator_operator", "fl_coordinator_operator_cosigner",
+                                                      "frl_commit", "frl_commit_cosigner"})
+
+    def test_fl_hot_signers_are_marked_and_wired(self):
+        # Lead G-16 (owner R8.4): FL coordinator + FRL committer are hot, limited-authority
+        # signers: ONE hybrid signer pair (threshold 1) each, loaded on the FL host by op:// only.
+        self.assertEqual(so.signer_policy("role:FLCoordinator"), (1, 1))
+        self.assertEqual(so.signer_policy("role:FLCommitter"), (1, 1))
+        self.assertEqual(so.signer_policy("role:Guardian"), (5, 3))
+        fl = self.out["fl"]
+        for key, lab, op_pq, op_ec in (("coordinator", "role:FLCoordinator", "fl_coordinator_operator", "fl_coordinator_operator_cosigner"),
+                                       ("committer", "role:FLCommitter", "frl_commit", "frl_commit_cosigner")):
+            src = self.pub["k3_genesis_accounts"][lab]["signers"][0]
+            self.assertEqual(fl[key]["account_label"], lab)
+            self.assertEqual(fl[key]["signer_index"], 0)
+            self.assertEqual(fl[key]["ml_dsa_65_keccak256"], "0x" + src["pq"]["keccak256"])
+            self.assertEqual(fl[key]["cosigner"], src["classical"]["address"])
+            self.assertTrue(fl[key]["custody"].startswith("hot, limited authority"))
+            it = self.out["_op_items"]
+            self.assertEqual(it[op_pq]["title"], "soak-k3-" + so.slug(lab))
+            self.assertEqual(it[op_pq]["field"], "signer_1_ml_dsa_65_seed")
+            self.assertEqual(it[op_ec]["field"], "signer_1_secp256k1_seed")
+            self.assertIn(op_pq, self.out["op"])
+            self.assertIn(op_ec, self.out["op"])
+        self.assertIn("fl_coordinator", self.out["holders"])
+        self.assertIn("fl_frl_committer", self.out["holders"])
+        # The vault item says so too (the owner sees "hot" when importing).
+        notes = {t: n for t, n, _ in so._items("soak")}
+        self.assertIn("hot, limited authority", notes["soak-k3-role-flcoordinator"])
+        self.assertIn("hot, limited authority", notes["soak-k3-role-flcommitter"])
 
     def test_holder_configs_are_pqaccount_valid(self):
         for h in self.out["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
@@ -144,7 +178,7 @@ class PublicOutputs(unittest.TestCase):
             src = self.pub["k3_genesis_accounts"][lab]
             # role:InitialAttestor: ONE hybrid signer pair (the identity service's SBT attestor key),
             # threshold 1 (lead decision 2026-12-09T12:39:58Z (2)); every other holder 3-of-5.
-            n, t = (1, 1) if lab == "role:InitialAttestor" else (5, 3)
+            n, t = (1, 1) if lab in HOT else (5, 3)
             self.assertEqual((h["threshold"], h["mode"], h["guardianThreshold"], h["recoveryDelay"]), (t, 1, 2, 1209600))
             self.assertEqual(len(h["signers"]), n)
             self.assertEqual(len(h["guardians"]), 3)
@@ -236,7 +270,7 @@ class SecretsAndImport(unittest.TestCase):
                  "paymaster-sponsor-ml-dsa-65", "kyc-dedup-hmac"]
         for lab in so.SOAK_HOLDER_LABELS:
             s = so.slug(lab)
-            for i in range(1, (2 if lab == "role:InitialAttestor" else 6)):
+            for i in range(1, (2 if lab in HOT else 6)):
                 names += [f"k3-{s}-signer-{i}-ml-dsa-65", f"k3-{s}-signer-{i}-secp256k1"]
             for j in range(1, 4):
                 names += [f"k3-{s}-guardian-{j}-ml-dsa-65", f"k3-{s}-guardian-{j}-secp256k1"]
@@ -275,7 +309,7 @@ class SecretsAndImport(unittest.TestCase):
         items = sorted(d.glob("*.json"))
         titles = [json.loads(p.read_text())["title"] for p in items]
         self.assertEqual(titles, sorted(so.vault_item_titles("soak")))
-        self.assertEqual(len(titles), 6 + 16 + 1 + 1)
+        self.assertEqual(len(titles), 6 + 18 + 1 + 1)
         values = []
         for p in items:
             self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
@@ -388,7 +422,7 @@ class FillOpRefs(unittest.TestCase):
             r = subprocess.run([sys.executable, str(HERE / "soak_outputs.py"), "fill-op-refs", str(o), str(lst)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("op refs filled: 2", r.stdout)
+            self.assertIn("op refs filled: 6", r.stdout)
             self.assertRegex(json.loads(o.read_text())["op"]["identity_mldsa_token"], r"^op://citrate-soak/[0-9a-f]{26}/jwks_pq_json$")
 
 
