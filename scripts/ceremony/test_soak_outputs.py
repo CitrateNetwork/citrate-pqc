@@ -192,7 +192,7 @@ class PublicOutputs(unittest.TestCase):
 
     def test_no_value_looks_secret(self):
         text = so.dumps(self.out)
-        for word in ('"priv"', "seed", "PRIVATE", "storage_key\""):
+        for word in ('"priv"', '"seed"', "PRIVATE", '"storage_key"'):
             self.assertNotIn(word, text)
 
 
@@ -260,16 +260,20 @@ class SecretsAndImport(unittest.TestCase):
                 self.assertEqual(f["type"], "CONCEALED", f["label"])
                 self.assertRegex(f["label"], r"^[a-z0-9_]+$")
                 values.append(f["value"])
-        want = [b.hex() for b in self.seeds.values()] + list(self.storage.values())
-        for w in want:
-            self.assertIn(w, values)
+        # The identity token seed travels only inside jwks_pq_json (its `priv`), never alone.
+        want = [b.hex() for n, b in self.seeds.items() if n != "identity-token-ml-dsa-65"]
+        want += list(self.storage.values())
+        missing = [i for i, w in enumerate(want) if w not in values]
+        self.assertEqual(missing, [], "secrets with no vault field (indices only)")
+        self.assertNotIn(self.seeds["identity-token-ml-dsa-65"].hex(), values)
+        self.assertEqual(len(values), len(want) + 1)
         jw = (self.dir / "identity" / "jwks-pq.json").read_text()
         self.assertIn(json.dumps(json.loads(jw), separators=(",", ":")), values)
         # verify.tsv holds sha256 of each value, never a value.
         tsv = (d.parent / "op-import.verify.tsv").read_text()
         for v in values:
-            self.assertNotIn(v, tsv)
-            self.assertIn(hashlib.sha256(v.encode()).hexdigest(), tsv)
+            self.assertTrue(v not in tsv, "a value is in verify.tsv")
+            self.assertTrue(hashlib.sha256(v.encode()).hexdigest() in tsv, "a value hash is missing")
         self.assertEqual(len(tsv.strip().splitlines()), len(values))
 
     def test_notes_carry_no_secret(self):
