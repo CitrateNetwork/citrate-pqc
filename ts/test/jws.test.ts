@@ -93,6 +93,28 @@ test("Wycheproof ML-DSA-65 verify vectors through the verifier's primitive", () 
   assert.equal(valid + invalid + ctxSkipped, 210, "every case was seen");
 });
 
+test("Wycheproof RSA-3072 SHA-256 PKCS#1 v1.5 vectors through the verifier's RS256 primitive", () => {
+  const f = JSON.parse(readFileSync(root("vectors/wycheproof/rsa_signature_3072_sha256_test.json"), "utf8"));
+  assert.equal(f.algorithm, "RSASSA-PKCS1-v1_5");
+  const counts = { valid: 0, invalid: 0, acceptable: 0 };
+  for (const g of f.testGroups) {
+    assert.equal(g.sha, "SHA-256");
+    for (const t of g.tests) {
+      const ok = jws.rs256Verify(g.keyJwk.n, g.keyJwk.e, Buffer.from(t.msg, "hex"), Buffer.from(t.sig, "hex"));
+      if (t.result === "valid") assert.ok(ok, `tc ${t.tcId} must verify`);
+      else if (t.result === "invalid") assert.ok(!ok, `tc ${t.tcId} must not verify`);
+      counts[t.result as keyof typeof counts]++;
+    }
+  }
+  assert.equal(counts.valid + counts.invalid + counts.acceptable, f.numberOfTests, "every case ran");
+  assert.ok(counts.valid > 0 && counts.invalid > 0);
+});
+
+test("rs256Verify refuses a key under 3072 bits", () => {
+  const small = rsaKeys(2048, "s");
+  assert.throws(() => jws.rs256Verify(small.jwk.n, small.jwk.e, Buffer.from("m"), Buffer.alloc(256)), kind("Malformed"));
+});
+
 test("an empty pin refuses everything (NotPinned), with a clear message", () => {
   for (const v of [undefined, null, "", "  "]) assert.throws(() => jws.parsePins(v), kind("NotPinned"));
   const { compact, detached } = token();

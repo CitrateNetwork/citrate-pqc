@@ -139,7 +139,7 @@ function bitLength(bytes: Buffer): number {
   return (bytes.length - i - 1) * 8 + (32 - Math.clz32(bytes[i]!));
 }
 
-function rsaKeyFor(jwks: readonly RsaJwk[], kid: string): KeyObject {
+function rsaKeyFor(jwks: readonly RsaJwk[], kid: string): RsaJwk {
   const found = jwks.filter((k) => k && k.kid === kid);
   if (found.length !== 1) malformed(`the token names no single published RSA key "${kid}"`);
   const k = found[0]!;
@@ -147,14 +147,33 @@ function rsaKeyFor(jwks: readonly RsaJwk[], kid: string): KeyObject {
   if (k.alg !== undefined && k.alg !== CLASSICAL_ALG) malformed(`key "${kid}" is not an RS256 key`);
   if (k.use !== undefined && k.use !== "sig") malformed(`key "${kid}" is not a signing key`);
   if ("d" in k || "p" in k) malformed(`key "${kid}" is published with private members`);
-  const n = b64url(k.n);
-  if (!n || typeof k.e !== "string" || !b64url(k.e)) malformed("the RSA key is incomplete");
-  const bits = bitLength(n!);
+  return k;
+}
+
+/** The RSA public key for (n, e): canonical base64url, modulus of at least RSA_MIN_BITS. */
+function rsaPublicKey(n: unknown, e: unknown): KeyObject {
+  const nb = b64url(n);
+  if (!nb || !b64url(e) || typeof e !== "string" || e.length === 0) malformed("the RSA key is incomplete");
+  const bits = bitLength(nb!);
   if (bits < RSA_MIN_BITS) malformed(`the RSA key has ${bits} bits; at least ${RSA_MIN_BITS} are required`);
   try {
-    return createPublicKey({ key: { kty: "RSA", n: k.n, e: k.e } as JsonWebKey, format: "jwk" });
+    return createPublicKey({ key: { kty: "RSA", n: n as string, e: e as string } as JsonWebKey, format: "jwk" });
   } catch {
     return malformed("the RSA key is malformed");
+  }
+}
+
+/**
+ * RS256 verify (RSASSA-PKCS1-v1_5 with SHA-256) through node:crypto under the RSA key (n, e),
+ * base64url, at least RSA_MIN_BITS. A key under the floor or malformed throws JwsError("Malformed");
+ * a bad signature is false. Exported for the Wycheproof vector test.
+ */
+export function rs256Verify(n: string, e: string, msg: Uint8Array, sig: Uint8Array): boolean {
+  const key = rsaPublicKey(n, e);
+  try {
+    return nodeVerify("RSA-SHA256", msg, key, sig);
+  } catch {
+    return false;
   }
 }
 
@@ -241,16 +260,12 @@ export function verifyDualCompact(
   if (!pqSig) malformed("the ML-DSA-65 signature is not base64url");
   if (pqSig!.length !== MLDSA65_SIGNATURE_LEN) malformed("the ML-DSA-65 signature is not 3309 bytes");
 
-  const kRsa = rsaKeyFor(keys as RsaJwk[], hRsa.kid as string);
+  const jRsa = rsaKeyFor(keys as RsaJwk[], hRsa.kid as string);
+  rsaPublicKey(jRsa.n, jRsa.e); // refuse an undersized or malformed key before any verify
   const kPq = mldsaKey(pin.publicKey);
 
   // Evaluate both before deciding, so the time taken does not say which half failed.
-  let rsaOk = false;
-  try {
-    rsaOk = nodeVerify("RSA-SHA256", Buffer.from(`${cProt}.${cPayload}`, "ascii"), kRsa, rsaSig!);
-  } catch {
-    rsaOk = false;
-  }
+  const rsaOk = rs256Verify(jRsa.n as string, jRsa.e as string, Buffer.from(`${cProt}.${cPayload}`, "ascii"), rsaSig!);
   let pqOk = false;
   try {
     pqOk = nodeVerify(null, Buffer.from(`${pProt}.${cPayload}`, "ascii"), kPq, pqSig!);
