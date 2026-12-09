@@ -28,6 +28,12 @@ sign = ["sig"]
 # The async PQ inner channel adapter (`channel::client`, `server`, `PqStream`)
 # over futures-io, for libp2p and other async links.
 async = ["dep:futures-io", "dep:futures-util"]
+# The ML-DSA-65 half of the identity authority's dual-signed tokens (owner rounds 3/6/7:
+# Citrate apps REQUIRE the ML-DSA-65 signature and PIN the authority's public key in their
+# build). Verify only: parse the detached ML-DSA entry, check it against a build-time pin set,
+# and run the caller's RS256 check in the same call. base64 and serde_json read the JOSE
+# headers; neither touches key material.
+jws = ["sig", "dep:base64", "dep:serde_json"]
 
 [dependencies]
 # ML-KEM-768 (FIPS 203). libcrux: formally verified portable implementation,
@@ -75,6 +81,10 @@ libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["m
 slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"], optional = true }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize", "fast"], optional = true }
 zeroize = { version = "1.8.1", default-features = false, features = ["zeroize_derive", "alloc"] }
+# JOSE header and segment decoding for the `jws` feature (same versions the dev graph already
+# locks): base64url with canonical-padding checks, JSON objects for protected headers.
+base64 = { version = "0.22.1", default-features = false, features = ["alloc"], optional = true }
+serde_json = { version = "1.0.157", default-features = false, features = ["alloc"], optional = true }
 
 [[example]]
 # L9-WP18 part 3c: the release signing tool (keygen for the ceremony, update feed signatures).
@@ -87,7 +97,7 @@ required-features = ["sign"]
 base64 = "0.22"
 # Self dev-dependency: the integration tests drive the known-answer vectors
 # through the `hazmat` functions; consumers never see the feature.
-citrate-pqc = { path = ".", features = ["hazmat", "sign", "async"] }
+citrate-pqc = { path = ".", features = ["hazmat", "sign", "async", "jws"] }
 futures = { version = "0.3.31", default-features = false, features = ["std", "executor", "async-await"] }
 hex = "0.4.3"
 proptest = "=1.5.0"
