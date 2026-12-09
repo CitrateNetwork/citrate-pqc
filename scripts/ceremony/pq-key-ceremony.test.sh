@@ -286,7 +286,7 @@ if a[:2] == ["vault", "get"]: sys.exit(0 if a[2] in os.environ["OPSTUB_VAULTS"].
 if a[:2] == ["item", "list"]:
     v = arg("--vault"); print(json.dumps([{"id": i["id"], "title": i["title"], "vault": {"name": v}} for i in items(v)])); sys.exit(0)
 if a[:2] == ["item", "create"]:
-    v = arg("--vault"); t = json.load(open(arg("--template")))
+    v = arg("--vault"); t = json.load(open(arg("--template")))  # a file or /dev/stdin
     t["id"] = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(26))
     (st / v).mkdir(exist_ok=True); (st / v / (t["id"] + ".json")).write_text(json.dumps(t)); sys.exit(0)
 if a[:1] == ["read"]:
@@ -299,9 +299,19 @@ if a[:1] == ["read"]:
 sys.exit(2)
 OPPY
 chmod +x "$OPD/bin/op"
+# The bundler API key the FL vault gets a COPY of, by reference: an existing item in another vault.
+srcitem() { mkdir -p "$OPD/state/Ops" && python3 -c 'import json,secrets,sys; json.dump({"id": "bk" + secrets.token_hex(12), "title": "bundler-api-key", "fields": [{"label": "credential", "type": "CONCEALED", "value": sys.argv[1]}]}, open(sys.argv[2], "w"))' "$1" "$OPD/state/Ops/src.json"; }
+BKREF="op://Ops/bundler-api-key/credential"
 opimp() { PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice,citrate-soak-fl,citrate-soak-fl-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
 mkdir "$T/pubusb"; cp "$T/practice/soak-ceremony-outputs.json" "$T/pubusb/"
-opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" > "$T/opimp.log" 2>&1 || { echo "FAIL: import"; cat "$T/opimp.log"; exit 1; }
+BKVAL="test-bundler-key-$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"; srcitem "$BKVAL"
+if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: import ran without the bundler key reference"; exit 1; fi
+if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "op://citrate-soak-fl-practice/x/credential" >/dev/null 2>&1; then echo "FAIL: a bundler key source inside the FL vault was accepted"; exit 1; fi
+[ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import created items"; exit 1; }
+opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "$BKREF" > "$T/opimp.log" 2>&1 || { echo "FAIL: import"; cat "$T/opimp.log"; exit 1; }
+grep -q "imported 29 items (26 into citrate-soak-practice, 3 into citrate-soak-fl-practice)" "$T/opimp.log" || { echo "FAIL: import count"; cat "$T/opimp.log"; exit 1; }
+grep -q "copied practice-soak-fl-bundler-api-key: hash match" "$T/opimp.log" || { echo "FAIL: bundler key copy not verified"; exit 1; }
+! grep -q "$BKVAL" "$T/opimp.log" || { echo "FAIL: the import printed the bundler key"; exit 1; }
 grep -q "verified 284 fields, 0 mismatched" "$T/opimp.log" || { echo "FAIL: import verification"; cat "$T/opimp.log"; exit 1; }
 # The FL vault holds exactly the two FL signer pairs and nothing else; no FL signer value is in
 # the main vault (REVIEWER-C2: the FL host's service account is scoped to the FL vault alone).
@@ -311,10 +321,11 @@ st, seeds = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 fl = {(seeds / f"k3-role-fl{r}-signer-1-{a}.seed").read_bytes().hex() for r in ("coordinator", "committer") for a in ("ml-dsa-65", "secp256k1")}
 vals = lambda v: [f["value"] for p in sorted((st / v).glob("*.json")) for f in json.loads(p.read_text())["fields"] if f.get("type") == "CONCEALED"]
 fl_items = sorted(json.loads(p.read_text())["title"] for p in (st / "citrate-soak-fl-practice").glob("*.json"))
-assert fl_items == ["practice-soak-fl-committer-signer", "practice-soak-fl-coordinator-signer"], fl_items
-assert sorted(vals("citrate-soak-fl-practice")) == sorted(fl), "the FL vault holds something other than the FL signer pairs"
+assert fl_items == ["practice-soak-fl-bundler-api-key", "practice-soak-fl-committer-signer", "practice-soak-fl-coordinator-signer"], fl_items
+bk = json.loads((st / "Ops" / "src.json").read_text())["fields"][0]["value"]
+assert sorted(vals("citrate-soak-fl-practice")) == sorted(fl | {bk}), "the FL vault holds something other than the FL signer pairs + the bundler key copy"
 assert not fl & set(vals("citrate-soak-practice")), "an FL signer is in the main vault"
-print("FL vault: exactly the two FL signer pairs")
+print("FL vault: exactly the two FL signer pairs + the bundler API key copy")
 PY
 python3 - "$T/pubusb/soak-ceremony-outputs.json" "$T/opimp.log" "$T/practice" <<'PY'
 import json, pathlib, re, sys
@@ -326,16 +337,17 @@ log = open(sys.argv[2]).read()
 for f in pathlib.Path(sys.argv[3], "seeds").glob("*.seed"):
     assert f.read_bytes().hex() not in log, "the import printed a secret"
 PY
-if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: imported twice into one vault"; exit 1; fi
+if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then echo "FAIL: imported twice into one vault"; exit 1; fi
 # A missing FL vault refuses before any item is created.
 rm -rf "$OPD/state"/*
-if PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice" bash "$(dirname "$0")/soak-op-import.sh" "$T/pa" "$T/practice/soak-ceremony-outputs.json" >/dev/null 2>&1; then
+srcitem "$BKVAL"
+if PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice" bash "$(dirname "$0")/soak-op-import.sh" "$T/pa" "$T/practice/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then
   echo "FAIL: imported without the dedicated FL vault"; exit 1
 fi
-[ -z "$(ls -A "$OPD/state")" ] || { echo "FAIL: a refused import (no FL vault) created items"; exit 1; }
-if opimp "$T/pa" "$S1/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: a practice medium imported under soak outputs"; exit 1; fi
-rm -rf "$OPD/state"/*; f1="$(ls "$T/pb/op-import"/*.json | head -1)"; chmod u+w "$f1"; printf ' ' >> "$f1"
-if opimp "$T/pb" "$T/practice/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: a tampered medium was imported"; exit 1; fi
-[ -z "$(ls -A "$OPD/state")" ] || { echo "FAIL: a refused import created items"; exit 1; }
+[ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import (no FL vault) created items"; exit 1; }
+if opimp "$T/pa" "$S1/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then echo "FAIL: a practice medium imported under soak outputs"; exit 1; fi
+rm -rf "$OPD/state"/*; srcitem "$BKVAL"; f1="$(ls "$T/pb/op-import"/*.json | head -1)"; chmod u+w "$f1"; printf ' ' >> "$f1"
+if opimp "$T/pb" "$T/practice/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then echo "FAIL: a tampered medium was imported"; exit 1; fi
+[ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import created items"; exit 1; }
 echo "soak sitting dry run ok"
 echo "ceremony dry run ok"

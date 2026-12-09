@@ -201,7 +201,21 @@ class PublicOutputs(unittest.TestCase):
         self.assertEqual(out["vaults"], {"main": "citrate-soak", "fl": "citrate-soak-fl"})
         self.assertEqual({v["vault"] for v in out["vault_items"]}, {"citrate-soak", "citrate-soak-fl"})
         self.assertEqual(sorted(v["title"] for v in out["vault_items"] if v["vault"] == "citrate-soak-fl"),
-                         ["soak-fl-committer-signer", "soak-fl-coordinator-signer"])
+                         ["soak-fl-bundler-api-key", "soak-fl-committer-signer", "soak-fl-coordinator-signer"])
+
+    def test_bundler_api_key_is_copied_into_the_fl_vault_by_reference(self):
+        # Lead: the FL sender also needs BUNDLER_API_KEY and its service account reads only the FL
+        # vault. The kit never holds that key: the import copies it from an existing 1Password
+        # item (op read | op item create), so it is a known, COPIED item of the FL vault.
+        out = self.out
+        (it,) = [v for v in out["vault_items"] if v["title"] == "soak-fl-bundler-api-key"]
+        self.assertEqual((it["vault"], it["fields"], it["copied"]), ("citrate-soak-fl", ["credential"], True))
+        self.assertEqual(out["_op_items"]["fl_bundler_api_key"],
+                         {"vault": "citrate-soak-fl", "title": "soak-fl-bundler-api-key", "field": "credential"})
+        self.assertIn("fl_bundler_api_key", out["op"])
+        self.assertNotIn("soak-fl-bundler-api-key", so.vault_item_titles("soak"))  # no kit template
+        self.assertIn("soak-fl-bundler-api-key", so.all_vault_item_titles("soak"))
+        self.assertEqual(so.item_vault("practice-soak-fl-bundler-api-key", "practice"), "citrate-soak-fl-practice")
 
     def test_holder_configs_are_pqaccount_valid(self):
         for h in self.out["allocation"]["TOK1B_HOLDERS_JSON"]["holders"]:
@@ -429,11 +443,15 @@ class FillOpRefs(unittest.TestCase):
         listing = [{"id": "a" * 26, "title": "soak-identity-mldsa-token", "vault": {"name": "citrate-soak"}},
                    {"id": "b" * 26, "title": "soak-paymaster-sponsor-ml-dsa-65", "vault": {"name": "citrate-soak"}}]
         listing += [{"id": secrets.token_hex(13), "title": t, "vault": {"name": so.item_vault(t, "soak")}}
-                    for t in so.vault_item_titles("soak") if t not in {x["title"] for x in listing}]
+                    for t in so.all_vault_item_titles("soak") if t not in {x["title"] for x in listing}]
         filled = so.fill_op_refs(out, listing)
         fl_id = next(x["id"] for x in listing if x["title"] == "soak-fl-committer-signer")
         self.assertEqual(filled["op"]["frl_commit"], f"op://citrate-soak-fl/{fl_id}/ml_dsa_65_seed")
         self.assertEqual(filled["op"]["frl_commit_cosigner"], f"op://citrate-soak-fl/{fl_id}/secp256k1_seed")
+        bk = next(x["id"] for x in listing if x["title"] == "soak-fl-bundler-api-key")
+        self.assertEqual(filled["op"]["fl_bundler_api_key"], f"op://citrate-soak-fl/{bk}/credential")
+        with self.assertRaises(so.Refused):  # the copied key is required in the FL vault
+            so.fill_op_refs(out, [x for x in listing if x["title"] != "soak-fl-bundler-api-key"])
         with self.assertRaises(so.Refused):  # an FL signer item imported into the main vault
             so.fill_op_refs(out, [dict(x, vault={"name": "citrate-soak"}) for x in listing])
         with self.assertRaises(so.Refused):  # a main-vault item imported into the FL vault
@@ -457,11 +475,11 @@ class FillOpRefs(unittest.TestCase):
             o.write_text(so.dumps(so.build_outputs(fake_public(), kind="soak", public_sha256="ab" * 32)))
             lst = Path(t) / "list.json"
             lst.write_text(json.dumps([{"id": secrets.token_hex(13), "title": x, "vault": {"name": so.item_vault(x, "soak")}}
-                                       for x in so.vault_item_titles("soak")]))
+                                       for x in so.all_vault_item_titles("soak")]))
             r = subprocess.run([sys.executable, str(HERE / "soak_outputs.py"), "fill-op-refs", str(o), str(lst)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("op refs filled: 6", r.stdout)
+            self.assertIn("op refs filled: 7", r.stdout)
             self.assertRegex(json.loads(o.read_text())["op"]["identity_mldsa_token"], r"^op://citrate-soak/[0-9a-f]{26}/jwks_pq_json$")
 
 
