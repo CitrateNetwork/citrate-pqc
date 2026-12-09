@@ -361,3 +361,26 @@ fn the_classical_check_runs_even_when_the_pq_half_fails() {
     assert_eq!(r.unwrap_err(), JwsError::Signature);
     assert!(ran, "both halves are evaluated before deciding");
 }
+
+#[test]
+fn cosign_compact_over_the_golden_id_token_verifies_and_matches_the_authority_header() {
+    use citrate_pqc::sig::{PqSigAlg, PqSigningKey};
+    let g = golden();
+    let id = g["id_token"].as_str().unwrap();
+    let (key, pk) = PqSigningKey::from_seed(PqSigAlg::MlDsa65, &[5u8; 32]).unwrap();
+    let mut rng = rand_core::OsRng;
+    let detached = jws::cosign_compact(id, "citrate-pq-test", &key, &mut rng).unwrap();
+    let prot = detached.split('.').next().unwrap();
+    let hdr: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(prot).unwrap()).unwrap();
+    assert_eq!(
+        hdr,
+        json!({"alg": "ML-DSA-65", "kid": "citrate-pq-test", "typ": "JWT"})
+    );
+    let pins = PqPinSet::parse(&format!("citrate-pq-test:{}", b64(&pk))).unwrap();
+    jws::verify_dual_compact(id, &detached, &pins, classical(true)).unwrap();
+    // An SLH-DSA key cannot cosign; a non-RS256 token is refused.
+    let (slh, _) = PqSigningKey::from_seed(PqSigAlg::SlhDsaSha2_128s, &[5u8; 48]).unwrap();
+    assert!(jws::cosign_compact(id, "k", &slh, &mut rng).is_err());
+    let hs = compact_with(&json!({"alg": "HS256", "kid": "r"}), &json!({"sub": "u"}));
+    assert!(jws::cosign_compact(&hs, "k", &key, &mut rng).is_err());
+}

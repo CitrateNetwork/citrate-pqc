@@ -273,6 +273,44 @@ pub fn verify_dual_compact<T, E>(
     }
 }
 
+/// The detached ML-DSA-65 entry (`<protected>.<signature>`) over the payload of the compact
+/// RS256 token `compact`, as the identity authority's `pqCosignCompact` makes it: header
+/// `{"alg":"ML-DSA-65","kid":<kid>,"typ":<the RS256 header's typ>}`, pure ML-DSA-65 with the
+/// empty context. For tests and tooling (`sign` feature); the authority itself signs in TS.
+#[cfg(feature = "sign")]
+pub fn cosign_compact(
+    compact: &str,
+    kid: &str,
+    key: &crate::sig::PqSigningKey,
+    rng: &mut impl rand_core::CryptoRngCore,
+) -> Result<String, JwsError> {
+    let mut parts = compact.split('.');
+    let (Some(c_prot), Some(c_payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(JwsError::Malformed("the token is not a compact JWS"));
+    };
+    if !valid_kid(kid) {
+        return Err(JwsError::Malformed("a header names no valid kid"));
+    }
+    let h_rsa = header(c_prot, "the RS256 header is not a base64url JSON object")?;
+    if h_rsa.get("alg").and_then(Value::as_str) != Some(CLASSICAL_ALG) {
+        return Err(JwsError::Malformed("the classical signature is not RS256"));
+    }
+    let mut h = Map::new();
+    h.insert("alg".into(), Value::String(PQ_ALG.into()));
+    h.insert("kid".into(), Value::String(kid.into()));
+    if let Some(typ) = h_rsa.get("typ") {
+        h.insert("typ".into(), typ.clone());
+    }
+    let prot = URL_SAFE_NO_PAD.encode(Value::Object(h).to_string());
+    let input = format!("{prot}.{c_payload}");
+    let sig = key
+        .sign_mldsa65_ctx(input.as_bytes(), b"", rng)
+        .map_err(|_| JwsError::Malformed("the key is not an ML-DSA-65 signing key"))?;
+    Ok(format!("{prot}.{}", URL_SAFE_NO_PAD.encode(sig)))
+}
+
 /// Strict base64url without padding: the canonical encoding only (no `=`, no non-zero
 /// trailing bits, no characters outside the URL-safe alphabet).
 fn b64url(s: &str) -> Result<Vec<u8>, ()> {

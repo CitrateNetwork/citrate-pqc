@@ -100,6 +100,23 @@ proptest! {
     }
 
     #[test]
+    fn cosign_compact_always_verifies_under_its_own_pin(
+        seed in proptest::array::uniform32(1u8..),
+        claims in proptest::collection::vec(any::<u8>(), 1..128),
+    ) {
+        use citrate_pqc::sig::{PqSigAlg, PqSigningKey};
+        let (key, pk) = PqSigningKey::from_seed(PqSigAlg::MlDsa65, &seed).unwrap();
+        let (compact, _) = token(&claims);
+        let detached = jws::cosign_compact(&compact, "citrate-pq-q", &key, &mut rand_core::OsRng).unwrap();
+        let pins = PqPinSet::parse(&format!("citrate-pq-q:{}", b64(&pk))).unwrap();
+        prop_assert!(jws::verify_dual_compact(&compact, &detached, &pins, ok_classical).is_ok());
+        prop_assert_eq!(
+            jws::verify_dual_compact(&compact, &detached, &fixture().pins, ok_classical).unwrap_err(),
+            JwsError::UnpinnedKey
+        );
+    }
+
+    #[test]
     fn pin_parse_round_trips_kid_and_key(kid in "[a-z0-9-]{1,64}") {
         let f = fixture();
         let key = f.pin.split_once(':').unwrap().1;
