@@ -146,6 +146,29 @@ SLH-DSA-SHA2-128s: `sk_seed || sk_prf || pk_seed`) and expanded per signature.
 ML-DSA signing is hedged (32 fresh random bytes per signature); SLH-DSA signing
 uses 16 fresh random bytes as `opt_rand`.
 
+## Dual-signed identity tokens (`jws`, CONSUMER-VERIFIERS)
+
+The identity authority (auth.citrate.ai, citrate-identity `docs/DUAL_SIGNED_TOKENS.md`) signs
+every token twice over the same payload. This crate reads only the ML-DSA-65 half and runs the
+caller's RS256 check in the same call (`jws::verify_dual_compact`; TS twin `ts/src/jws.ts`
+`verifyDualCompact`, which also does RS256 itself with node:crypto).
+
+| Half | Where | Signs | Header |
+|---|---|---|---|
+| RS256, RSA >= 3072 bits | the compact `id_token` (or `assertion`) | `protected || "." || payload` | `alg` "RS256", `kid`, `typ`; never `jwk`/`jku`/`x5u`/`x5c`/`crit`/`b64`/`zip` |
+| ML-DSA-65 (FIPS 204, pure, `ctx` empty) | detached `<protected>.<signature>`: `citrate_pq_sig`, `assertion_pq`, `X-Citrate-PQ-Sig` | `protected || "." || payload` with the compact token's payload segment | exactly `alg` "ML-DSA-65", `kid`, and `typ` equal to the RS256 `typ` |
+
+Every segment is canonical unpadded base64url. The ML-DSA-65 signature is 3309 bytes.
+
+Pin (build time, variable `CITRATE_IDENTITY_PQ_PIN`, the same in every consumer):
+`<kid>:<base64url 1952-byte public key>[,<kid>:<key>]`, at most two entries (active key plus
+one rotation successor). The ML-DSA-65 key is taken only from the pin, never from `/jwks`. An
+empty or absent pin is `NotPinned` and every token is refused; there is no classical-only path.
+JOSE `alg` "ML-DSA-65" and `kty` "AKP" follow draft-ietf-cose-dilithium (not an RFC yet).
+
+Golden: `golden/jws-dual-v1.json`, signed once with node:crypto (OpenSSL 3.5), verified by both
+implementations.
+
 ## PQ inner channel `/citrate/pq-inner/1.0.0` (`channel`, L9-WP16, provisional)
 
 Runs inside a classical channel (libp2p Noise XX, WireGuard, WARP) and adds

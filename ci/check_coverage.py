@@ -7,7 +7,7 @@ and a property test, and the crate source passes the crypto lint rules.
     python3 ci/check_coverage.py --root DIR # check another tree (the self-test uses this)
 
 Coverage. A public function is every `pub fn` / `pub async fn` (not `pub(crate)`) in the public
-modules (src/kem.rs, envelope.rs, sym.rs, sig.rs, channel.rs, channel_async.rs). `hazmat` is
+modules (src/kem.rs, envelope.rs, sym.rs, sig.rs, release.rs, jws.rs, channel.rs, channel_async.rs). `hazmat` is
 excluded: it is the test-only hook those vector tests drive (feature `hazmat`), not API.
 - A *vector test* is a file under tests/ that reads a vendored vector (`read_vector(`, see
   vectors/SOURCES.md) or a committed golden format fixture (`read_golden(`, golden/).
@@ -33,7 +33,7 @@ import sys
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PUBLIC_MODULES = ["kem", "envelope", "sym", "sig", "release", "channel", "channel_async"]
+PUBLIC_MODULES = ["kem", "envelope", "sym", "sig", "release", "jws", "channel", "channel_async"]
 KINDS = ("vector", "property")
 
 PUB_FN = re.compile(r"^(?P<indent>\s*)pub (?:const )?(?:async )?(?:unsafe )?fn (?P<name>[a-z_][a-z0-9_]*)\b")
