@@ -31,14 +31,14 @@ from pathlib import Path
 
 FORMAT = "citrate soak ceremony outputs v1"
 
-# The 16 factory PQAccounts block 0 commits (citrate-chain #561/#566: Tok1bCeremony holders,
+# The 18 factory PQAccounts block 0 commits (citrate-chain #561/#566: Tok1bCeremony holders,
 # core/economics tok1b_block0 ROLE_LABELS / PRODUCER_LABELS / TEAM_VESTING_BENEFICIARY_LABEL).
 # Order is fixed: it is the order of TOK1B_HOLDERS_JSON.
 SOAK_HOLDER_LABELS = (
     "RESERVE_A", "RESERVE_B", "RESERVE_C",
     "beneficiary:TeamVesting",
     "role:Guardian", "role:Emergency", "role:Orchestrator", "role:InitialAttestor",
-    "role:PaymasterOwner",
+    "role:PaymasterOwner", "role:FLCoordinator", "role:FLCommitter",
     "producer:0", "producer:1", "producer:2", "producer:3", "producer:4", "producer:5", "producer:6",
 )
 # Every host that runs a 40204 node gets its own at-rest key (CITRATE_STORAGE_KEY_FILE).
@@ -56,11 +56,21 @@ MODE_HYBRID = 1  # PQAccount.Mode.HYBRID
 # rate-limited, one per person tag. Guardians stay 3 hybrid pairs, 2 of 3.
 ATTESTOR_LABEL = "role:InitialAttestor"
 ATTESTOR_SIGNERS, ATTESTOR_THRESHOLD = 1, 1
+# Lead G-16 (owner round 8 item 4, FL payouts ON in the soak): the FL coordinator and the FRL
+# committer are OPERATIONAL hot signers, in the soak and the final: one hybrid signer pair each
+# (threshold 1), generated here once, stored in 1Password and loaded on the FL host by op://
+# only. Limited authority: no admin role on any contract (owners/admins stay with the
+# governance timelock or role PQAccounts), they only call commit/payout, and their gas comes
+# from the paymaster (no large SALT balance). The owner may change the final custody later.
+FL_COORDINATOR_LABEL, FL_COMMITTER_LABEL = "role:FLCoordinator", "role:FLCommitter"
+FL_CUSTODY = ("hot, limited authority: one signer pair loaded on the FL host by op:// only; "
+              "commit/payout calls only, no admin role, gas via the paymaster")
+HOT_SIGNER_LABELS = (ATTESTOR_LABEL, FL_COORDINATOR_LABEL, FL_COMMITTER_LABEL)
 
 
 def signer_policy(label: str) -> tuple[int, int]:
-    """(signer pairs, threshold) of a soak holder."""
-    return (ATTESTOR_SIGNERS, ATTESTOR_THRESHOLD) if label == ATTESTOR_LABEL else (K3_SIGNERS, K3_THRESHOLD)
+    """(signer pairs, threshold) of a soak holder: 1-of-1 for the hot signers, else 3-of-5."""
+    return (ATTESTOR_SIGNERS, ATTESTOR_THRESHOLD) if label in HOT_SIGNER_LABELS else (K3_SIGNERS, K3_THRESHOLD)
 
 
 # The KYC dedup HMAC key (lead decision (1)): 32 CSPRNG bytes, seeds/kyc-dedup-hmac.seed; the
@@ -158,8 +168,12 @@ def _items(kind: str) -> list[tuple[str, str, list[tuple[str, tuple]]]]:
         for j in range(1, K3_GUARDIANS + 1):
             fields += [(f"guardian_{j}_ml_dsa_65_seed", ("seed", f"k3-{s}-guardian-{j}-ml-dsa-65")),
                        (f"guardian_{j}_secp256k1_seed", ("seed", f"k3-{s}-guardian-{j}-secp256k1"))]
-        what = ("1 hybrid signer pair (threshold 1) = the identity service's SBT attestor key (0400 files on the identity host)"
-                if lab == ATTESTOR_LABEL else f"{n_signers} hybrid signer pairs ({thr} of {n_signers})")
+        if lab == ATTESTOR_LABEL:
+            what = "1 hybrid signer pair (threshold 1) = the identity service's SBT attestor key (0400 files on the identity host)"
+        elif lab in (FL_COORDINATOR_LABEL, FL_COMMITTER_LABEL):
+            what = f"1 hybrid signer pair (threshold 1), {FL_CUSTODY}"
+        else:
+            what = f"{n_signers} hybrid signer pairs ({thr} of {n_signers})"
         its.append((_title(kind, f"k3-{s}"), f"PQAccount {lab}: {what} + 3 hybrid guardian pairs (2 of 3), 14-day recovery.", fields))
     its.append((_title(kind, "storage-keys"), "Node at-rest keys (CITRATE_STORAGE_KEY_FILE, 0600), one field per host.",
                 [(h.replace("-", "_"), ("storage", h)) for h in SOAK_STORAGE_HOSTS]))
@@ -174,6 +188,11 @@ def vault_item_titles(kind: str) -> list[str]:
 OP_ITEMS = {
     "identity_mldsa_token": ("identity-mldsa-token", "jwks_pq_json"),
     "aa_sponsor_signer": ("paymaster-sponsor-ml-dsa-65", "ml_dsa_65_seed"),
+    # The FL host's two hot signers (G-16): both halves of each, by op:// (cutover CUT-185/186).
+    "fl_coordinator_operator": ("k3-role-flcoordinator", "signer_1_ml_dsa_65_seed"),
+    "fl_coordinator_operator_cosigner": ("k3-role-flcoordinator", "signer_1_secp256k1_seed"),
+    "frl_commit": ("k3-role-flcommitter", "signer_1_ml_dsa_65_seed"),
+    "frl_commit_cosigner": ("k3-role-flcommitter", "signer_1_secp256k1_seed"),
 }
 
 
@@ -247,6 +266,11 @@ def build_outputs(pub: dict, kind: str, public_sha256: str) -> dict:
     holders = [_holder(lab, k3[lab], kind) for lab in SOAK_HOLDER_LABELS]
     att = k3[ATTESTOR_LABEL]["signers"][0]
 
+    def hot(label: str) -> dict:
+        sg = k3[label]["signers"][0]
+        return {"account_label": label, "signer_index": 0, "ml_dsa_65_keccak256": "0x" + sg["pq"]["keccak256"],
+                "cosigner": sg["classical"]["address"], "custody": FL_CUSTODY}
+
     # Every key in the sitting is its own: no ML-DSA key, no classical key reused anywhere.
     pq_keys = [rk["updater"]["ml_dsa_65"], rk["catalog"]["ml_dsa_65"], cap, idpk.hex(), pm_pk]
     classical = []
@@ -276,10 +300,12 @@ def build_outputs(pub: dict, kind: str, public_sha256: str) -> dict:
         "ceremony_kind": kind,
         "public_json_sha256": public_sha256,
         "vault": vault,
-        "op": {k: None for k in TEMPLATE_OP_KEYS},
+        "op": {k: None for k in TEMPLATE_OP_KEYS + tuple(k for k in OP_ITEMS if k not in TEMPLATE_OP_KEYS)},
         "_op_items": {k: {"vault": vault, "title": _title(kind, n), "field": f} for k, (n, f) in OP_ITEMS.items()},
         "vault_items": [{"title": t, "fields": [f for f, _ in fs], "id": None} for t, _, fs in _items(kind)],
-        "holders": {"grant_owner": None},
+        # Addresses come from TOK1B_HOLDERS_OUT after the ceremony deploy (labels in `fl`).
+        "holders": {"grant_owner": None, "fl_coordinator": None, "fl_frl_committer": None},
+        "fl": {"coordinator": hot(FL_COORDINATOR_LABEL), "committer": hot(FL_COMMITTER_LABEL)},
         "identity": {
             "mldsa_kid": kid,
             "mldsa_pub": b64url(idpk),

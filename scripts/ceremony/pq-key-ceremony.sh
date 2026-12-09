@@ -27,11 +27,15 @@
 #   dedup     the 256-bit KYC dedup HMAC key (lead decision 2026-12-09T12:39:58Z (1)): secret to
 #             the identity host only (identity/kyc-dedup.key, 0400; identity#88); public.json
 #             carries only its id
-#   K3 for the 16 block-0 PQAccounts: RESERVE_A/B/C, beneficiary:TeamVesting, role:Guardian,
-#   role:Emergency, role:Orchestrator, role:InitialAttestor, role:PaymasterOwner, producer:0..6;
+#   K3 for the 18 block-0 PQAccounts: RESERVE_A/B/C, beneficiary:TeamVesting, role:Guardian,
+#   role:Emergency, role:Orchestrator, role:InitialAttestor, role:PaymasterOwner,
+#   role:FLCoordinator, role:FLCommitter, producer:0..6;
 #   role:InitialAttestor (lead decision (2)) has ONE hybrid signer pair, threshold 1: the identity
 #   service's SBT attestor key (identity/sbt-attestor-mldsa.seed + sbt-attestor-secp.key, 0400;
 #   identity#87); its 3 hybrid guardians stay 2 of 3;
+#   role:FLCoordinator and role:FLCommitter (lead G-16, owner round 8 item 4) are the same shape:
+#   HOT, LIMITED-AUTHORITY signers (one hybrid pair, threshold 1) that the FL host loads by
+#   op:// only; they call commit/payout only, hold no admin role, and get gas from the paymaster;
 #   storage keys for citrate-prod-1..7, citrate-rpc-1-public, citrate-boot-1..3.
 #   It also writes (soak_outputs.py, which must sit next to this script):
 #     soak-ceremony-outputs.json  PUBLIC: the cutover ceremony_outputs shape + TOK1B_HOLDERS_JSON
@@ -112,7 +116,7 @@ read_list() { # <file> <regex> <what>
 if [ "$PROFILE" = soak ]; then
   # The 16 block-0 PQAccounts (chain #561/#566 Tok1bCeremony holders; soak_outputs.py
   # SOAK_HOLDER_LABELS) and the 11 node hosts (SOAK_STORAGE_HOSTS). Fixed: nothing is optional.
-  ACCOUNT_LIST="RESERVE_A RESERVE_B RESERVE_C beneficiary:TeamVesting role:Guardian role:Emergency role:Orchestrator role:InitialAttestor role:PaymasterOwner producer:0 producer:1 producer:2 producer:3 producer:4 producer:5 producer:6"
+  ACCOUNT_LIST="RESERVE_A RESERVE_B RESERVE_C beneficiary:TeamVesting role:Guardian role:Emergency role:Orchestrator role:InitialAttestor role:PaymasterOwner role:FLCoordinator role:FLCommitter producer:0 producer:1 producer:2 producer:3 producer:4 producer:5 producer:6"
   PRODUCER_LIST="citrate-prod-1 citrate-prod-2 citrate-prod-3 citrate-prod-4 citrate-prod-5 citrate-prod-6 citrate-prod-7 citrate-rpc-1-public citrate-boot-1 citrate-boot-2 citrate-boot-3"
 else
   ACCOUNT_LIST="$(read_list "$ACCOUNTS" '^[a-z][a-z0-9-]{0,47}$' 'account label')"
@@ -283,7 +287,8 @@ for a in $ACCOUNT_LIST; do
   s="$(slug "$a")"
   signers="" guardians=""
   n_signers="$K3_SIGNERS" thr="$K3_THRESHOLD"
-  if [ "$PROFILE" = soak ] && [ "$a" = role:InitialAttestor ]; then n_signers=1 thr=1; fi
+  # Hot signers (soak_outputs.py HOT_SIGNER_LABELS): one hybrid pair, threshold 1.
+  case "$PROFILE:$a" in soak:role:InitialAttestor|soak:role:FLCoordinator|soak:role:FLCommitter) n_signers=1 thr=1 ;; esac
   for i in $(seq 1 "$n_signers"); do
     pq="$(k3_key ml-dsa-65 "k3-$s-signer-$i-ml-dsa-65")"
     ec="$(k3_key secp256k1 "k3-$s-signer-$i-secp256k1")"
@@ -375,6 +380,8 @@ HANDOFF_0.6.0/SOAK_SITTING_RUNSHEET.md):
   2b. At the identity deploy: install identity/kyc-dedup.key, sbt-attestor-mldsa.seed and
       sbt-attestor-secp.key from the media on the identity host (0400, service user) and set
       KYC_DEDUP_KEY_REF / SBT_ATTESTOR_MLDSA_SEED_FILE / SBT_ATTESTOR_SECP_KEY_FILE to them.
+  2c. FL host (citrate-fl-origin): the FL coordinator and FRL committer signers are read by
+      op:// only (outputs op.fl_coordinator_operator*, op.frl_commit*); never copy them there.
   3. Online: import the transfer medium's op-import/ into vault $VAULT with soak-op-import.sh (verifies every field, fills the op refs).
 MSG
   exit 0
