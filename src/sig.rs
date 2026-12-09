@@ -313,6 +313,27 @@ mod signing {
             )
         }
 
+        /// ML-DSA-65 with a caller context (the `jws` cosignature uses the empty context, as
+        /// the identity authority does). Any other algorithm is `Policy`.
+        #[cfg(feature = "jws")]
+        pub(crate) fn sign_mldsa65_ctx(
+            &self,
+            msg: &[u8],
+            ctx: &[u8],
+            rng: &mut impl CryptoRngCore,
+        ) -> Result<Vec<u8>, PqcError> {
+            if self.alg != PqSigAlg::MlDsa65 {
+                return Err(PqcError::Policy("not an ML-DSA-65 key"));
+            }
+            let mut rnd = Zeroizing::new([0u8; 32]);
+            rng.try_fill_bytes(rnd.as_mut())
+                .map_err(|_| PqcError::Rng)?;
+            let kp = self.mldsa()?;
+            libcrux_ml_dsa::ml_dsa_65::sign(&kp.signing_key, msg, ctx, *rnd)
+                .map(|s| s.as_slice().to_vec())
+                .map_err(|_| PqcError::Policy("ML-DSA-65 signing failed"))
+        }
+
         fn sign_pq(&self, msg: &[u8], rng: &mut impl CryptoRngCore) -> Result<Vec<u8>, PqcError> {
             match self.alg {
                 PqSigAlg::MlDsa65 => {
