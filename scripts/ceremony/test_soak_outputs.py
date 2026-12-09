@@ -29,7 +29,8 @@ TEMPLATE = {
         "treasury_signer_token", "commissary_catalog", "chatbot_relayer", "aa_identity_signer",
         "aa_sponsor_signer", "aa_registrar", "identity_mldsa_token", "treasury_signer",
         "bundler_mnemonic", "faucet", "fl_coordinator_operator", "frl_commit", "chain_read_token")},
-    "holders": {"grant_owner": None},
+    "holders": {"grant_owner": None, "fl_coordinator": None, "fl_frl_committer": None, "initial_attestor": None},
+    "holders_factory_data": {"initial_attestor": None},
     "identity": {"mldsa_pub": None, "mldsa_kid": None},
     "models": {"gemma4_e4b": None},
     "node": {k: None for k in ("validator_activation_height", "block_v2", "genesis_profile",
@@ -142,7 +143,7 @@ class PublicOutputs(unittest.TestCase):
         # The op refs this sitting creates are named (filled by fill-op-refs after the import).
         self.assertEqual(set(self.out["_op_items"]), {"identity_mldsa_token", "aa_sponsor_signer",
                                                       "fl_coordinator_operator", "fl_coordinator_operator_cosigner",
-                                                      "frl_commit", "frl_commit_cosigner"})
+                                                      "frl_commit", "frl_commit_cosigner", "fl_bundler_api_key"})
 
     def test_fl_hot_signers_are_marked_and_wired(self):
         # Lead G-16 (owner R8.4): FL coordinator + FRL committer are hot, limited-authority
@@ -435,6 +436,52 @@ class SecretsAndImport(unittest.TestCase):
         (d2 / "op-import.verify.tsv").unlink()
         with self.assertRaises(so.Refused):
             so.write_secrets(d2, kind="soak")
+
+
+class Routing(unittest.TestCase):
+    """REVIEWER-C2 @521d4aa9: the import routes items by the CODE's item_vault(), checked before
+    any item is created; the outputs file (public USB, not under op-import.sha256) can never
+    move a secret into the FL vault."""
+
+    def setUp(self):
+        self.out = so.build_outputs(fake_public(), kind="soak", public_sha256="ab" * 32)
+        self.titles = so.vault_item_titles("soak")
+
+    def test_a_correct_file_passes_and_fl_gets_exactly_the_widened_set(self):
+        r = so.check_routing(self.out, self.titles)
+        self.assertEqual(sorted(r["citrate-soak-fl"]),
+                         ["soak-fl-bundler-api-key", "soak-fl-committer-signer", "soak-fl-coordinator-signer"])
+        self.assertEqual(len(r["citrate-soak"]), len(self.titles) - 2)
+
+    def test_misrouted_outputs_are_refused(self):
+        for title, to in (("soak-k3-reserve-a", "citrate-soak-fl"), ("soak-storage-keys", "citrate-soak-fl"),
+                          ("soak-fl-coordinator-signer", "citrate-soak"), ("soak-fl-bundler-api-key", "citrate-soak")):
+            bad = copy.deepcopy(self.out)
+            next(i for i in bad["vault_items"] if i["title"] == title)["vault"] = to
+            with self.assertRaises(so.Refused, msg=title):
+                so.check_routing(bad, self.titles)
+        bad = copy.deepcopy(self.out)
+        bad["_op_items"]["frl_commit"]["vault"] = "citrate-soak"
+        with self.assertRaises(so.Refused):
+            so.check_routing(bad, self.titles)
+        bad = copy.deepcopy(self.out)
+        bad["vaults"]["fl"] = "citrate-soak"
+        with self.assertRaises(so.Refused):
+            so.check_routing(bad, self.titles)
+
+    def test_items_must_be_exactly_the_codes(self):
+        bad = copy.deepcopy(self.out)
+        bad["vault_items"] = [i for i in bad["vault_items"] if i["title"] != "soak-fl-bundler-api-key"]
+        with self.assertRaises(so.Refused):
+            so.check_routing(bad, self.titles)
+        bad = copy.deepcopy(self.out)
+        next(i for i in bad["vault_items"] if i["title"] == "soak-k3-reserve-b")["copied"] = True
+        with self.assertRaises(so.Refused):
+            so.check_routing(bad, self.titles)
+        with self.assertRaises(so.Refused):  # a template the code does not know
+            so.check_routing(self.out, self.titles + ["soak-extra"])
+        with self.assertRaises(so.Refused):  # a missing template
+            so.check_routing(self.out, self.titles[1:])
 
 
 class FillOpRefs(unittest.TestCase):

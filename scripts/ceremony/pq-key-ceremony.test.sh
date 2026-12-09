@@ -305,6 +305,21 @@ BKREF="op://Ops/bundler-api-key/credential"
 opimp() { PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice,citrate-soak-fl,citrate-soak-fl-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
 mkdir "$T/pubusb"; cp "$T/practice/soak-ceremony-outputs.json" "$T/pubusb/"
 BKVAL="test-bundler-key-$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"; srcitem "$BKVAL"
+# REVIEWER-C2: a misrouted outputs file (a reserve's seeds sent to the FL vault) is refused
+# BEFORE any item is created, even when the medium's copy is altered the same way; and an
+# outputs file that differs from the medium's copy is refused too.
+mkdir -p "$T/misroute"; cp -rp "$T/pa/." "$T/misroute/"; chmod -R u+w "$T/misroute"
+python3 - "$T/misroute/soak-ceremony-outputs.json" <<'PY'
+import json, sys
+o = json.load(open(sys.argv[1]))
+next(i for i in o["vault_items"] if i["title"] == "practice-soak-k3-reserve-a")["vault"] = "citrate-soak-fl-practice"
+open(sys.argv[1], "w").write(json.dumps(o, indent=1, sort_keys=True) + "\n")
+PY
+if opimp "$T/misroute" "$T/misroute/soak-ceremony-outputs.json" "$BKREF" >"$T/misroute.log" 2>&1; then echo "FAIL: a misrouted outputs file was imported"; exit 1; fi
+grep -q "refusing" "$T/misroute.log" || { echo "FAIL: misroute refusal did not say why"; cat "$T/misroute.log"; exit 1; }
+[ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a misrouted import created items"; exit 1; }
+if opimp "$T/pa" "$T/misroute/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then echo "FAIL: an outputs file unlike the medium copy was imported"; exit 1; fi
+[ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import created items"; exit 1; }
 if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: import ran without the bundler key reference"; exit 1; fi
 if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "op://citrate-soak-fl-practice/x/credential" >/dev/null 2>&1; then echo "FAIL: a bundler key source inside the FL vault was accepted"; exit 1; fi
 [ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import created items"; exit 1; }
