@@ -154,6 +154,8 @@ fi
 S1="$T/soak1"; S2="$T/soak2"
 run "$S1" --profile soak --media-a "$T/sa" --media-b "$T/sb" >/dev/null
 run "$S2" --profile soak --media-a "$T/sc" --media-b "$T/sd" >/dev/null
+grep -q "^OVERRIDE: CEREMONY_ALLOW_ONLINE=1" "$S1/ceremony.log" && grep -q "^OVERRIDE: CEREMONY_ALLOW_SAME_DEVICE=1" "$S1/ceremony.log" \
+  || { echo "FAIL: a test override was not logged"; exit 1; }
 # 8 single-role seeds (6 release/KYC + identity token + paymaster sponsor) + 16 PQAccounts x
 # (5 signer + 3 guardian) hybrid pairs = 8 + 256 seeds; 11 node hosts get a storage key.
 [ "$(ls "$S1/seeds" | wc -l | tr -d ' ')" = 264 ] || { echo "FAIL: want 264 soak seeds, got $(ls "$S1/seeds" | wc -l)"; exit 1; }

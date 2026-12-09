@@ -196,6 +196,12 @@ mkdir -m 700 "$OUT/storage"
 
 echo "release-sign sha256: $(shasum -a 256 "$RS" 2>/dev/null || sha256sum "$RS")" | tee "$OUT/ceremony.log"
 echo "pq-key-ceremony.sh sha256: $(shasum -a 256 "$0" 2>/dev/null || sha256sum "$0")" | tee -a "$OUT/ceremony.log"
+# A test override is never silent: it is logged, and a real sitting's log must show none.
+for v in CEREMONY_ALLOW_ONLINE CEREMONY_ALLOW_SAME_DEVICE; do
+  if [ "$(eval "printf '%s' \"\${$v:-0}\"")" = 1 ]; then
+    echo "OVERRIDE: $v=1 (test runs only; a real sitting log must not contain this line)" | tee -a "$OUT/ceremony.log" >&2
+  fi
+done
 if [ "$PROFILE" = soak ]; then
   echo "soak_outputs.py sha256: $(shasum -a 256 "$SOAK_PY" 2>/dev/null || sha256sum "$SOAK_PY")" | tee -a "$OUT/ceremony.log"
   echo "profile: soak ($KIND)" | tee -a "$OUT/ceremony.log"
