@@ -35,7 +35,9 @@
 #   identity#87); its 3 hybrid guardians stay 2 of 3;
 #   role:FLCoordinator and role:FLCommitter (lead G-16, owner round 8 item 4) are the same shape:
 #   HOT, LIMITED-AUTHORITY signers (one hybrid pair, threshold 1) that the FL host loads by
-#   op:// only; they call commit/payout only, hold no admin role, and get gas from the paymaster;
+#   op:// only, from a DEDICATED vault (citrate-soak-fl) that holds only these two signer pairs
+#   and is read by a service account scoped to it alone; they call commit/payout only, hold no
+#   admin role, get gas from the paymaster, and are unfunded at genesis;
 #   storage keys for citrate-prod-1..7, citrate-rpc-1-public, citrate-boot-1..3.
 #   It also writes (soak_outputs.py, which must sit next to this script):
 #     soak-ceremony-outputs.json  PUBLIC: the cutover ceremony_outputs shape + TOK1B_HOLDERS_JSON
@@ -381,7 +383,8 @@ HANDOFF_0.6.0/SOAK_SITTING_RUNSHEET.md):
       sbt-attestor-secp.key from the media on the identity host (0400, service user) and set
       KYC_DEDUP_KEY_REF / SBT_ATTESTOR_MLDSA_SEED_FILE / SBT_ATTESTOR_SECP_KEY_FILE to them.
   2c. FL host (citrate-fl-origin): the FL coordinator and FRL committer signers are read by
-      op:// only (outputs op.fl_coordinator_operator*, op.frl_commit*); never copy them there.
+      op:// only from the dedicated FL vault (outputs op.fl_coordinator_operator*,
+      op.frl_commit*) with a service account scoped to that vault alone; never copy them there.
   3. Online: import the transfer medium's op-import/ into vault $VAULT with soak-op-import.sh (verifies every field, fills the op refs).
 MSG
   exit 0
