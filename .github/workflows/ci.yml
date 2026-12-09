@@ -57,6 +57,18 @@ jobs:
         run: cargo build --locked --lib --features sig
       - name: Vendored vectors match vectors/SOURCES.md
         run: scripts/check-vectors.sh
+      # L9-WP18 (owner decision 2026-12-07): the 0.6.0 key ceremony, dry-run with throwaway keys.
+      - name: Key ceremony dry run (throwaway keys)
+        run: |
+          cargo build --locked --example release-sign --features sign
+          bash scripts/ceremony/pq-key-ceremony.test.sh target/debug/examples/release-sign
+      # libcrux had many RustSec advisories in 2026: every libcrux crate is an exact (=) pin, so a
+      # version moves only in a reviewed PR (cargo-deny and cargo-audit below gate advisories).
+      - name: libcrux crates are exact pins
+        run: |
+          bad=$(grep -E '^libcrux-[a-z0-9-]+ *= *' Cargo.toml | grep -vE 'version *= *"=[0-9]' || true)
+          if [ -n "$bad" ]; then echo "::error::libcrux must be pinned with =x.y.z:"; echo "$bad"; exit 1; fi
+          grep -E '^libcrux-' Cargo.toml
 
   assurance:
     # L9-WP19 assurance ratchet, part 1: every public function has a vector test and a property

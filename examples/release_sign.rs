@@ -2,9 +2,12 @@
 //! Release tooling only; it needs the `sign` feature and runs on the ceremony or release machine.
 //!
 //! ```text
-//! cargo run --example release-sign --features sign -- keygen --alg ed25519|ml-dsa-65 <new-seed-file>
+//! cargo run --example release-sign --features sign -- keygen --alg ed25519|ml-dsa-65|x-wing <new-seed-file>
 //!     the key ceremony: a fresh CSPRNG seed written raw to a NEW owner-only file (never
-//!     overwritten); prints PUBKEY=<hex> for the app's pinned release keys
+//!     overwritten); prints PUBKEY=<hex> and PUBKEY_B64=<base64> for pinning. `x-wing` is a
+//!     recovery (escrow) key, e.g. the KYC DEK recovery key (services hold only its public key)
+//! cargo run --example release-sign --features sign -- pubkey --alg <alg> <seed-file>
+//!     re-derives the public key of an existing seed (check a pin against the offline seed)
 //! cargo run --example release-sign --features sign -- update --version <v> --target <t> \
 //!     --artifact <file> --ed-seed-file <file> --pq-seed-file <file>
 //!     prints the feed entry's "pq" object: {"alg","ed25519","sig","sha512"}
@@ -149,10 +152,59 @@ fn run() -> Result<(), String> {
                     write_new_owner_only(out, &key.export_seed())?;
                     pk
                 }
-                other => return Err(format!("unknown --alg {other:?} (ed25519 | ml-dsa-65)")),
+                "x-wing" => {
+                    // A recovery (escrow) key, e.g. the KYC DEK recovery key: X-Wing =
+                    // ML-KEM-768 + X25519, 32-byte seed. Services hold only the public key.
+                    let mut seed = Zeroizing::new([0u8; SEED_LEN]);
+                    OsRng
+                        .try_fill_bytes(seed.as_mut())
+                        .map_err(|_| "the CSPRNG failed".to_string())?;
+                    write_new_owner_only(out, seed.as_ref())?;
+                    citrate_pqc::kem::from_seed(&seed).1.as_bytes().to_vec()
+                }
+                other => {
+                    return Err(format!(
+                        "unknown --alg {other:?} (ed25519 | ml-dsa-65 | x-wing)"
+                    ))
+                }
             };
             eprintln!("seed written owner-only to {}; keep two offline copies", out.display());
-            println!("PUBKEY={}", hex::encode(pk));
+            println!("PUBKEY={}", hex::encode(&pk));
+            println!(
+                "PUBKEY_B64={}",
+                base64::engine::general_purpose::STANDARD.encode(&pk)
+            );
+            Ok(())
+        }
+        Some("pubkey") => {
+            // Re-derive the public key of an existing seed (to check a pin against the seed).
+            let alg = flag(&args, "--alg")?;
+            let seed = read_seed_file(Path::new(
+                args.last()
+                    .filter(|a| !a.starts_with("--") && a.as_str() != alg)
+                    .ok_or("usage: pubkey --alg <alg> <seed-file>")?,
+            ))?;
+            let mut s32 = Zeroizing::new([0u8; SEED_LEN]);
+            s32.copy_from_slice(&seed);
+            let pk = match alg {
+                "ed25519" => sig::ed25519_public_key(&s32).to_vec(),
+                "ml-dsa-65" => {
+                    PqSigningKey::from_seed(PqSigAlg::MlDsa65, &seed)
+                        .map_err(|e| format!("the PQ seed is refused: {e:?}"))?
+                        .1
+                }
+                "x-wing" => citrate_pqc::kem::from_seed(&s32).1.as_bytes().to_vec(),
+                other => {
+                    return Err(format!(
+                        "unknown --alg {other:?} (ed25519 | ml-dsa-65 | x-wing)"
+                    ))
+                }
+            };
+            println!("PUBKEY={}", hex::encode(&pk));
+            println!(
+                "PUBKEY_B64={}",
+                base64::engine::general_purpose::STANDARD.encode(&pk)
+            );
             Ok(())
         }
         Some("update") => {
@@ -217,7 +269,7 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
-        _ => Err("usage: release-sign keygen --alg <ed25519|ml-dsa-65> <new-seed-file> | update --version <v> --target <t> --artifact <file> --ed-seed-file <f> --pq-seed-file <f> | catalog --name <n> --file <f> --ed-seed-file <f> --pq-seed-file <f>".into()),
+        _ => Err("usage: release-sign keygen --alg <ed25519|ml-dsa-65|x-wing> <new-seed-file> | pubkey --alg <alg> <seed-file> | update --version <v> --target <t> --artifact <file> --ed-seed-file <f> --pq-seed-file <f> | catalog --name <n> --file <f> --ed-seed-file <f> --pq-seed-file <f>".into()),
     }
 }
 
