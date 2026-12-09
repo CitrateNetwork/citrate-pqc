@@ -129,9 +129,16 @@ def fl_vault_name(kind: str) -> str:
 FL_SIGNER_ITEMS = {"coordinator": "role:FLCoordinator", "committer": "role:FLCommitter"}
 
 
+# Items of the FL vault that the kit never holds: soak-op-import.sh COPIES them, by op://
+# reference, from an existing 1Password item (lead: the FL sender's BUNDLER_API_KEY, since its
+# service account reads only the FL vault). name -> (field, op key).
+FL_COPIED_ITEMS = {"fl-bundler-api-key": ("credential", "fl_bundler_api_key")}
+
+
 def item_vault(title: str, kind: str) -> str:
-    """The vault a kit item belongs to: the FL vault for the two FL signer items, else the main one."""
-    fl = {_title(kind, f"fl-{r}-signer") for r in FL_SIGNER_ITEMS}
+    """The vault of an item: the FL vault for the two FL signer items and the copied items,
+    else the main one."""
+    fl = {_title(kind, f"fl-{r}-signer") for r in FL_SIGNER_ITEMS} | {_title(kind, n) for n in FL_COPIED_ITEMS}
     return fl_vault_name(kind) if title in fl else vault_name(kind)
 
 
@@ -207,7 +214,13 @@ def _items(kind: str) -> list[tuple[str, str, list[tuple[str, tuple]]]]:
 
 
 def vault_item_titles(kind: str) -> list[str]:
+    """Titles of the items the kit writes templates for."""
     return [t for t, _, _ in _items(kind)]
+
+
+def all_vault_item_titles(kind: str) -> list[str]:
+    """Every item the vaults hold after the import: the kit's + the copied ones."""
+    return vault_item_titles(kind) + [_title(kind, n) for n in FL_COPIED_ITEMS]
 
 
 # op key of the cutover template -> (item name, field) this sitting creates.
@@ -219,6 +232,7 @@ OP_ITEMS = {
     "fl_coordinator_operator_cosigner": ("fl-coordinator-signer", "secp256k1_seed"),
     "frl_commit": ("fl-committer-signer", "ml_dsa_65_seed"),
     "frl_commit_cosigner": ("fl-committer-signer", "secp256k1_seed"),
+    **{op_key: (name, field) for name, (field, op_key) in FL_COPIED_ITEMS.items()},
 }
 
 
@@ -332,9 +346,13 @@ def build_outputs(pub: dict, kind: str, public_sha256: str) -> dict:
         "_op_items": {k: {"vault": item_vault(_title(kind, n), kind), "title": _title(kind, n), "field": f}
                       for k, (n, f) in OP_ITEMS.items()},
         "vault_items": [{"title": t, "vault": item_vault(t, kind), "fields": [f for f, _ in fs], "id": None}
-                        for t, _, fs in _items(kind)],
+                        for t, _, fs in _items(kind)]
+        + [{"title": _title(kind, n), "vault": fl_vault_name(kind), "fields": [f], "id": None, "copied": True}
+           for n, (f, _) in FL_COPIED_ITEMS.items()],
         # Addresses come from TOK1B_HOLDERS_OUT after the ceremony deploy (labels in `fl`).
-        "holders": {"grant_owner": None, "fl_coordinator": None, "fl_frl_committer": None},
+        "holders": {"grant_owner": None, "fl_coordinator": None, "fl_frl_committer": None, "initial_attestor": None},
+        # role:InitialAttestor's createAccount data from the ceremony book (cutover: SBT_ATTESTOR_FACTORY_DATA).
+        "holders_factory_data": {"initial_attestor": None},
         "fl": {"coordinator": hot(FL_COORDINATOR_LABEL), "committer": hot(FL_COMMITTER_LABEL)},
         "identity": {
             "mldsa_kid": kid,
@@ -448,6 +466,44 @@ def write_secrets(ceremony_dir: Path, kind: str) -> None:
     _new_file(d / "op-import.verify.tsv", "\n".join(tsv) + "\n", 0o600)
 
 
+def check_routing(out: dict, template_titles: list) -> dict:
+    """Before ANY item is created (REVIEWER-C2): every item's vault comes from this code
+    (item_vault), and the outputs file must agree with it exactly; the FL vault gets exactly the
+    FL signer items plus the copied items (explicitly widened rule). -> {vault: [titles]}."""
+    kind = out.get("ceremony_kind")
+    _kind(kind)
+    main_v, fl_v = vault_name(kind), fl_vault_name(kind)
+    if out.get("vault") != main_v or out.get("vaults") != {"main": main_v, "fl": fl_v}:
+        raise Refused("outputs file: vault names disagree with the code")
+    code = vault_item_titles(kind)
+    copied = [_title(kind, n) for n in FL_COPIED_ITEMS]
+    if sorted(template_titles) != sorted(code):
+        raise Refused("the medium's item templates are not exactly the code's items")
+    items = out.get("vault_items") or []
+    titles = [i.get("title") for i in items]
+    if sorted(titles) != sorted(code + copied) or len(set(titles)) != len(titles):
+        raise Refused("outputs file: vault_items are not exactly the code's items")
+    routed: dict[str, list[str]] = {main_v: [], fl_v: []}
+    for i in items:
+        t, want = i["title"], item_vault(i["title"], kind)
+        if i.get("vault") != want:
+            raise Refused(f"outputs file routes {t} to {i.get('vault')!r}; the code routes it to {want!r}")
+        if bool(i.get("copied")) != (t in copied):
+            raise Refused(f"outputs file: {t} has the wrong copied flag")
+        routed[want].append(t)
+    fl_want = {_title(kind, f"fl-{r}-signer") for r in FL_SIGNER_ITEMS} | set(copied)
+    if set(routed[fl_v]) != fl_want:
+        raise Refused(f"the FL vault would get {sorted(routed[fl_v])}, not exactly {sorted(fl_want)}")
+    ops = out.get("_op_items") or {}
+    if set(ops) != set(OP_ITEMS):
+        raise Refused("outputs file: _op_items are not exactly the code's")
+    for k, (n, f) in OP_ITEMS.items():
+        t = _title(kind, n)
+        if ops[k] != {"vault": item_vault(t, kind), "title": t, "field": f}:
+            raise Refused(f"outputs file: op ref {k} disagrees with the code")
+    return routed
+
+
 def fill_op_refs(out: dict, listing: list) -> dict:
     """op:// refs by item ID from an `op item list` listing (ids and titles only)."""
     kind, vault = out.get("ceremony_kind"), out.get("vault")
@@ -496,6 +552,12 @@ def main(argv: list[str]) -> int:
     s = sub.add_parser("secrets")
     s.add_argument("ceremony_dir", type=Path)
     s.add_argument("--kind", required=True)
+    c = sub.add_parser("check-routing")
+    c.add_argument("outputs", type=Path)
+    c.add_argument("templates", type=Path)
+    v = sub.add_parser("vault-of")
+    v.add_argument("outputs", type=Path)
+    v.add_argument("title")
     f = sub.add_parser("fill-op-refs")
     f.add_argument("outputs", type=Path)
     f.add_argument("listing", type=Path)
@@ -507,6 +569,16 @@ def main(argv: list[str]) -> int:
             _new_file(a.out, dumps(out), 0o644)
             print(f"outputs written: {len(out['allocation']['TOK1B_HOLDERS_JSON']['holders'])} PQAccounts, "
                   f"{len(out['vault_items'])} vault items")
+        elif a.cmd == "check-routing":
+            out = json.loads(a.outputs.read_text())
+            tmpl = [json.loads(p.read_text())["title"] for p in sorted(a.templates.glob("*.json"))]
+            r = check_routing(out, tmpl)
+            print("routing ok: " + ", ".join(f"{len(ts)} items to {v}" for v, ts in r.items()))
+        elif a.cmd == "vault-of":
+            kind = json.loads(a.outputs.read_text()).get("ceremony_kind")
+            if a.title not in all_vault_item_titles(kind):
+                raise Refused(f"unknown item {a.title!r}")
+            print(item_vault(a.title, kind))
         elif a.cmd == "secrets":
             write_secrets(a.ceremony_dir, a.kind)
             print(f"vault import set written: {len(vault_item_titles(a.kind))} items")
