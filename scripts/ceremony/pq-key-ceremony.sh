@@ -24,8 +24,14 @@
 #   identity  ML-DSA-65 token-signing key (owner round 6 item 1): the private jwks-pq.json for
 #             the identity host only, and the public pin <kid>:<base64url key> for every app
 #   paymaster ML-DSA-65 sponsor key of Tok1bVerifyingPaymaster (TOK1B_PAYMASTER_SPONSOR_PK_HASH)
+#   dedup     the 256-bit KYC dedup HMAC key (lead decision 2026-12-09T12:39:58Z (1)): secret to
+#             the identity host only (identity/kyc-dedup.key, 0400; identity#88); public.json
+#             carries only its id
 #   K3 for the 16 block-0 PQAccounts: RESERVE_A/B/C, beneficiary:TeamVesting, role:Guardian,
 #   role:Emergency, role:Orchestrator, role:InitialAttestor, role:PaymasterOwner, producer:0..6;
+#   role:InitialAttestor (lead decision (2)) has ONE hybrid signer pair, threshold 1: the identity
+#   service's SBT attestor key (identity/sbt-attestor-mldsa.seed + sbt-attestor-secp.key, 0400;
+#   identity#87); its 3 hybrid guardians stay 2 of 3;
 #   storage keys for citrate-prod-1..7, citrate-rpc-1-public, citrate-boot-1..3.
 #   It also writes (soak_outputs.py, which must sit next to this script):
 #     soak-ceremony-outputs.json  PUBLIC: the cutover ceremony_outputs shape + TOK1B_HOLDERS_JSON
@@ -248,7 +254,14 @@ if [ "$PROFILE" = soak ]; then
   PM_PQ=$(gen ml-dsa-65 paymaster-sponsor-ml-dsa-65)
   check ml-dsa-65 paymaster-sponsor-ml-dsa-65 "$PM_PQ"
   PM_H=$(field ml-dsa-65 paymaster-sponsor-ml-dsa-65 KECCAK256)
+  # The KYC dedup HMAC key: 32 CSPRNG bytes, raw, like every seed (never printed).
+  ( set -o noclobber; head -c 32 /dev/urandom > "$OUT/seeds/kyc-dedup-hmac.seed" )
+  chmod 600 "$OUT/seeds/kyc-dedup-hmac.seed"
+  [ "$(wc -c < "$OUT/seeds/kyc-dedup-hmac.seed" | tr -d ' ')" = 32 ] && \
+    [ -n "$(od -An -tx1 "$OUT/seeds/kyc-dedup-hmac.seed" | tr -d ' 0\n')" ] || { echo "the CSPRNG failed" >&2; exit 1; }
+  DEDUP_ID="$(printf 'citrate-kyc-dedup-key-id/v1:%s' "$(od -An -tx1 "$OUT/seeds/kyc-dedup-hmac.seed" | tr -d ' \n')" | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-32)"
   SOAK_PUBLIC="
+  \"identity_kyc_dedup_key_id\": \"$DEDUP_ID\",
   \"identity_token_ml_dsa_65\": \"$ID_PQ\",
   \"paymaster_sponsor_ml_dsa_65\": {\"ml_dsa_65\": \"$PM_PQ\", \"keccak256\": \"$PM_H\"},"
 fi
@@ -269,7 +282,9 @@ K3_JSON=""
 for a in $ACCOUNT_LIST; do
   s="$(slug "$a")"
   signers="" guardians=""
-  for i in $(seq 1 "$K3_SIGNERS"); do
+  n_signers="$K3_SIGNERS" thr="$K3_THRESHOLD"
+  if [ "$PROFILE" = soak ] && [ "$a" = role:InitialAttestor ]; then n_signers=1 thr=1; fi
+  for i in $(seq 1 "$n_signers"); do
     pq="$(k3_key ml-dsa-65 "k3-$s-signer-$i-ml-dsa-65")"
     ec="$(k3_key secp256k1 "k3-$s-signer-$i-secp256k1")"
     signers="$signers${signers:+, }{\"index\": $i, \"pq\": $pq, \"classical\": $ec}"
@@ -280,7 +295,7 @@ for a in $ACCOUNT_LIST; do
     guardians="$guardians${guardians:+, }{\"index\": $j, \"pq\": $gpq, \"classical\": $gec}"
   done
   K3_JSON="$K3_JSON${K3_JSON:+,
-}    \"$a\": {\"mode\": \"hybrid\", \"threshold\": $K3_THRESHOLD, \"signers\": [$signers], \"guardian_threshold\": $K3_GUARDIAN_THRESHOLD, \"guardians\": [$guardians], \"recovery_delay_s\": $K3_RECOVERY_DELAY_S}"
+}    \"$a\": {\"mode\": \"hybrid\", \"threshold\": $thr, \"signers\": [$signers], \"guardian_threshold\": $K3_GUARDIAN_THRESHOLD, \"guardians\": [$guardians], \"recovery_delay_s\": $K3_RECOVERY_DELAY_S}"
 done
 
 # Producer storage keys: 32 CSPRNG bytes as 64 hex chars (the CITRATE_STORAGE_KEY_FILE format).
@@ -357,6 +372,9 @@ Done ($KIND). Both offline copies are written and verified ($MEDIA_A, $MEDIA_B).
 HANDOFF_0.6.0/SOAK_SITTING_RUNSHEET.md):
   1. Copy ONLY soak-ceremony-outputs.json, public.json and ceremony.log to the public USB.
   2. Eject both secret media; store the keeper apart. Wipe $OUT from this machine.
+  2b. At the identity deploy: install identity/kyc-dedup.key, sbt-attestor-mldsa.seed and
+      sbt-attestor-secp.key from the media on the identity host (0400, service user) and set
+      KYC_DEDUP_KEY_REF / SBT_ATTESTOR_MLDSA_SEED_FILE / SBT_ATTESTOR_SECP_KEY_FILE to them.
   3. Online: import the transfer medium's op-import/ into vault $VAULT with soak-op-import.sh (verifies every field, fills the op refs).
 MSG
   exit 0
