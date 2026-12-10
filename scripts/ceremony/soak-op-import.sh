@@ -16,12 +16,21 @@
 #                           vault but the FL one). It is copied into the FL vault as
 #                           soak-fl-bundler-api-key (field credential), because the FL host's
 #                           service account reads only that vault. Copied by pipe (op read ->
-#                           template -> op item create --template /dev/stdin), never typed or
-#                           pasted, verified by hash.
+#                           a 0600 template file in RAM -> op item create --template <file>,
+#                           then shredded), never typed or pasted, verified by hash.
 #
 # Secrets move file -> `op item create --template` only: never through argv, env, the
 # clipboard, chat or a log. Verification pipes `op read` straight into sha256. The script
 # prints titles, counts and OK/FAIL, never a value.
+#
+# `op item create --template` always gets stdin from /dev/null: the real CLI (2.39, 2.43)
+# refuses a template whenever stdin is not a terminal ("cannot create an item from template and
+# stdin at the same time"), so a pipe (or a stdin inherited from ssh, tee or a wrapper) fails.
+# The bundler key copy's template therefore goes through a file: mktemp in a tmpfs/ramfs
+# directory (/dev/shm first, so a crash never leaves a key-bearing temp dir next to the public
+# outputs file; the outputs file's directory only when /dev/shm is not in RAM), never on the
+# medium or the public USB; shredded right after the create and on any exit. With no RAM
+# directory the script refuses before anything is created.
 set -euo pipefail
 USAGE="usage: soak-op-import.sh <secret medium dir> <public outputs file> <bundler API key op:// ref>"
 MED="${1:?$USAGE}"
@@ -64,6 +73,22 @@ cmp -s "$OUTF" "$MED/soak-ceremony-outputs.json" \
   || { echo "refusing: $OUTF differs from the medium's soak-ceremony-outputs.json (practice vs soak, another sitting, or altered)" >&2; exit 1; }
 python3 "$HERE/soak_outputs.py" check-routing "$OUTF" "$MED/op-import" \
   || { echo "refusing: item routing check failed; nothing was created" >&2; exit 1; }
+# A RAM directory for the bundler key copy's template (see the header), found before anything
+# is created.
+in_ram() { case "$(stat -f -c %T "$1" 2>/dev/null)" in tmpfs|ramfs) return 0 ;; esac; return 1; }
+RAMDIR=""
+for d in /dev/shm "$(dirname "$OUTF")"; do
+  if [ -d "$d" ] && [ -w "$d" ] && in_ram "$d"; then RAMDIR="$d"; break; fi
+done
+[ -n "$RAMDIR" ] || { echo "refusing: no tmpfs/ramfs directory for the bundler key template (/dev/shm or the outputs file's directory)" >&2; exit 1; }
+BKD="" BKT=""
+wipe_bkt() {
+  if [ -n "$BKT" ] && [ -e "$BKT" ]; then shred -u "$BKT" 2>/dev/null || rm -f "$BKT"; fi
+  if [ -n "$BKD" ] && [ -d "$BKD" ]; then rmdir "$BKD" 2>/dev/null || rm -rf "$BKD"; fi
+  return 0
+}
+trap wipe_bkt EXIT
+trap 'exit 130' INT TERM HUP
 
 op whoami >/dev/null 2>&1 || { echo "refusing: sign in first (op signin)" >&2; exit 1; }
 # The source must be readable before anything is created (its value goes to sha256 only).
@@ -79,13 +104,18 @@ count=0 fl=0
 for f in "$MED"/op-import/*.json; do
   title="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["title"])' "$f")"
   v="$(vault_of "$title")"
-  op item create --vault "$v" --template "$f" >/dev/null
+  op item create --vault "$v" --template "$f" </dev/null >/dev/null
   count=$((count + 1)); [ "$v" = "$FL_VAULT" ] && fl=$((fl + 1))
 done
-# The bundler API key: op read -> template on stdin -> op item create. The value never enters
-# argv, env, a file or the terminal.
+# The bundler API key: op read -> a 0600 template file in RAM -> op item create -> shred. The
+# value never enters argv, env, the terminal or a file outside RAM.
+BKD="$(umask 077 && mktemp -d "$RAMDIR/soak-op-import.XXXXXXXX")"
+BKT="$BKD/bundler-template.json"
+( umask 077 && : > "$BKT" )
 op read --no-newline "$BKSRC" | python3 -c 'import json,sys; v=sys.stdin.read(); print(json.dumps({"title": sys.argv[1], "category": "SECURE_NOTE", "tags": [sys.argv[3]], "fields": [{"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": "Copy of the bundler API key for the FL sender (BUNDLER_API_KEY in fl-pq-*.env), made by soak-op-import.sh."}, {"id": sys.argv[2], "type": "CONCEALED", "label": sys.argv[2], "value": v}]}))' "$BK_TITLE" "$BK_FIELD" "$FL_VAULT" \
-  | op item create --vault "$FL_VAULT" --template /dev/stdin >/dev/null
+  > "$BKT"
+op item create --vault "$FL_VAULT" --template "$BKT" </dev/null >/dev/null
+wipe_bkt; BKT="" BKD=""
 count=$((count + 1)); fl=$((fl + 1))
 echo "imported $count items ($((count - fl)) into $VAULT, $fl into $FL_VAULT)"
 a="$(op read --no-newline "$BKSRC" | sha | cut -c1-64)"

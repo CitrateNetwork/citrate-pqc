@@ -274,10 +274,17 @@ PY
 # The online import (soak-op-import.sh) against a stub `op` (no real 1Password): every item is
 # created from its template file, every field verifies by hash, the op refs are filled by item
 # ID, and a non-empty vault, another sitting's outputs or a tampered medium are refused.
+# KIT-FIX (soak sitting 2026-12-10): the real CLI (2.39, 2.43) refuses `op item create
+# --template` whenever its stdin is not a terminal or /dev/null ("cannot create an item from
+# template and stdin at the same time"), so `--template /dev/stdin` fed by a pipe can never
+# work. The stub refuses the same way, and every import below runs with a PIPE on stdin (as
+# under ssh without a tty, `| tee`, or a wrapper), so a create that inherits it fails here too.
+# The stub also records each template file's mode and file system, so the test can check the
+# bundler key copy's template was a 0600 file in RAM (tmpfs) and is gone after the import.
 OPD="$T/opstub"; mkdir -p "$OPD/bin" "$OPD/state"
 cat > "$OPD/bin/op" <<'OPPY'
 #!/usr/bin/env python3
-import json, os, pathlib, secrets, string, sys
+import json, os, pathlib, secrets, stat, string, subprocess, sys
 st = pathlib.Path(os.environ["OPSTUB_STATE"]); a = sys.argv[1:]
 items = lambda v: [json.loads(p.read_text()) for p in sorted((st / v).glob("*.json"))] if (st / v).is_dir() else []
 def arg(n): return a[a.index(n) + 1]
@@ -286,7 +293,14 @@ if a[:2] == ["vault", "get"]: sys.exit(0 if a[2] in os.environ["OPSTUB_VAULTS"].
 if a[:2] == ["item", "list"]:
     v = arg("--vault"); print(json.dumps([{"id": i["id"], "title": i["title"], "vault": {"name": v}} for i in items(v)])); sys.exit(0)
 if a[:2] == ["item", "create"]:
-    v = arg("--vault"); t = json.load(open(arg("--template")))  # a file or /dev/stdin
+    try: m = os.fstat(0).st_mode
+    except OSError: m = stat.S_IFCHR
+    if "--template" in a and not stat.S_ISCHR(m):  # stdin is a pipe or a file: refused, like op 2.39/2.43
+        sys.stderr.write("[ERROR] cannot create an item from template and stdin at the same time\n"); sys.exit(1)
+    p = arg("--template"); r = os.stat(p)
+    fs = subprocess.run(["stat", "-f", "-c", "%T", p], capture_output=True, text=True).stdout.strip()
+    with open(st / "templates.log", "a") as lg: lg.write(f"{oct(r.st_mode & 0o777)}\t{fs}\t{os.path.realpath(p)}\n")
+    v = arg("--vault"); t = json.load(open(p))
     t["id"] = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(26))
     (st / v).mkdir(exist_ok=True); (st / v / (t["id"] + ".json")).write_text(json.dumps(t)); sys.exit(0)
 if a[:1] == ["read"]:
@@ -302,7 +316,13 @@ chmod +x "$OPD/bin/op"
 # The bundler API key the FL vault gets a COPY of, by reference: an existing item in another vault.
 srcitem() { mkdir -p "$OPD/state/Ops" && python3 -c 'import json,secrets,sys; json.dump({"id": "bk" + secrets.token_hex(12), "title": "bundler-api-key", "fields": [{"label": "credential", "type": "CONCEALED", "value": sys.argv[1]}]}, open(sys.argv[2], "w"))' "$1" "$OPD/state/Ops/src.json"; }
 BKREF="op://Ops/bundler-api-key/credential"
-opimp() { PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice,citrate-soak-fl,citrate-soak-fl-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
+opimp() { printf 'stdin is a pipe\n' | PATH="$OPD/bin:$PATH" OPSTUB_STATE="$OPD/state" OPSTUB_VAULTS="citrate-soak,citrate-soak-practice,citrate-soak-fl,citrate-soak-fl-practice" bash "$(dirname "$0")/soak-op-import.sh" "$@"; }
+# The stub refuses a template create with a pipe on stdin, and accepts one with /dev/null.
+mkdir -p "$OPD/probe"; printf '{"title":"probe","fields":[]}' > "$OPD/probe/t.json"
+if printf x | OPSTUB_STATE="$OPD/probe" "$OPD/bin/op" item create --vault v --template "$OPD/probe/t.json" 2>"$OPD/probe/err"; then echo "FAIL: the stub op accepted a template with a pipe on stdin"; exit 1; fi
+grep -q "cannot create an item from template and stdin at the same time" "$OPD/probe/err" || { echo "FAIL: stub op refusal text"; exit 1; }
+OPSTUB_STATE="$OPD/probe" "$OPD/bin/op" item create --vault v --template "$OPD/probe/t.json" </dev/null || { echo "FAIL: the stub op refused a template with stdin from /dev/null"; exit 1; }
+rm -rf "$OPD/probe"
 mkdir "$T/pubusb"; cp "$T/practice/soak-ceremony-outputs.json" "$T/pubusb/"
 BKVAL="test-bundler-key-$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"; srcitem "$BKVAL"
 # REVIEWER-C2: a misrouted outputs file (a reserve's seeds sent to the FL vault) is refused
@@ -323,11 +343,26 @@ if opimp "$T/pa" "$T/misroute/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>
 if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: import ran without the bundler key reference"; exit 1; fi
 if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "op://citrate-soak-fl-practice/x/credential" >/dev/null 2>&1; then echo "FAIL: a bundler key source inside the FL vault was accepted"; exit 1; fi
 [ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import created items"; exit 1; }
+# No tmpfs/ramfs directory for the bundler key template (`stat -f` stubbed to report ext4):
+# refused before any item is created.
+mkdir -p "$OPD/nostat"; printf '#!/bin/sh\n[ "$1" = -f ] && { echo ext2/ext3; exit 0; }\nexec %s "$@"\n' "$(command -v stat)" > "$OPD/nostat/stat"; chmod +x "$OPD/nostat/stat"
+if PATH="$OPD/nostat:$PATH" opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "$BKREF" >"$T/noram.log" 2>&1; then echo "FAIL: imported with no RAM directory for the bundler key template"; exit 1; fi
+grep -q "refusing: no tmpfs/ramfs directory" "$T/noram.log" || { echo "FAIL: no-RAM refusal did not say why"; cat "$T/noram.log"; exit 1; }
+[ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import (no RAM dir) created items"; exit 1; }
 opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "$BKREF" > "$T/opimp.log" 2>&1 || { echo "FAIL: import"; cat "$T/opimp.log"; exit 1; }
 grep -q "imported 29 items (26 into citrate-soak-practice, 3 into citrate-soak-fl-practice)" "$T/opimp.log" || { echo "FAIL: import count"; cat "$T/opimp.log"; exit 1; }
 grep -q "copied practice-soak-fl-bundler-api-key: hash match" "$T/opimp.log" || { echo "FAIL: bundler key copy not verified"; exit 1; }
 ! grep -q "$BKVAL" "$T/opimp.log" || { echo "FAIL: the import printed the bundler key"; exit 1; }
 grep -q "verified 284 fields, 0 mismatched" "$T/opimp.log" || { echo "FAIL: import verification"; cat "$T/opimp.log"; exit 1; }
+# Every template op read was a 0600 file; the bundler key copy's template was in RAM (tmpfs or
+# ramfs, never the medium or the public USB) and is removed after the import.
+[ "$(wc -l < "$OPD/state/templates.log" | tr -d ' ')" = 29 ] || { echo "FAIL: want 29 template creates"; cat "$OPD/state/templates.log"; exit 1; }
+! cut -f1 "$OPD/state/templates.log" | grep -vqx '0o600' || { echo "FAIL: a template was not mode 0600"; cat "$OPD/state/templates.log"; exit 1; }
+bkt="$(grep -v "/op-import/" "$OPD/state/templates.log")"
+[ "$(printf '%s\n' "$bkt" | grep -c .)" = 1 ] || { echo "FAIL: want exactly one template outside op-import/"; exit 1; }
+case "$(printf '%s' "$bkt" | cut -f2)" in tmpfs|ramfs) ;; *) echo "FAIL: the bundler key template was not in RAM: $bkt"; exit 1 ;; esac
+case "$(printf '%s' "$bkt" | cut -f3)" in "$T/pa"/*|"$T/pubusb"/*) echo "FAIL: the bundler key template was on the medium or the public USB"; exit 1 ;; esac
+[ ! -e "$(printf '%s' "$bkt" | cut -f3)" ] && [ ! -e "$(dirname "$(printf '%s' "$bkt" | cut -f3)")" ] || { echo "FAIL: the bundler key template (or its dir) was left behind"; exit 1; }
 # The FL vault holds exactly the two FL signer pairs and nothing else; no FL signer value is in
 # the main vault (REVIEWER-C2: the FL host's service account is scoped to the FL vault alone).
 python3 - "$OPD/state" "$T/practice/seeds" <<'PY'
@@ -364,5 +399,25 @@ if opimp "$T/pa" "$S1/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then
 rm -rf "$OPD/state"/*; srcitem "$BKVAL"; f1="$(ls "$T/pb/op-import"/*.json | head -1)"; chmod u+w "$f1"; printf ' ' >> "$f1"
 if opimp "$T/pb" "$T/practice/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then echo "FAIL: a tampered medium was imported"; exit 1; fi
 [ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import created items"; exit 1; }
+# REVIEWER-C2 (pqc#32): the bundler key template goes to /dev/shm FIRST, so a crash can never
+# leave a key-bearing temp dir next to the public outputs file; the outputs file's directory is
+# only the fallback when /dev/shm is not tmpfs/ramfs. `stat -f` is stubbed per path.
+mkstat() { # <dir> <fs reported for /dev/shm> <fs reported for every other path>
+  mkdir -p "$1"
+  printf '#!/bin/sh\nif [ "$1" = -f ]; then for p; do :; done; case "$p" in /dev/shm|/dev/shm/*) echo %s ;; *) echo %s ;; esac; exit 0; fi\nexec %s "$@"\n' "$2" "$3" "$(command -v stat)" > "$1/stat"
+  chmod +x "$1/stat"
+}
+bkpath() { grep -v "/op-import/" "$OPD/state/templates.log" | cut -f3; }
+mkdir -p "$T/ramout"; cp "$T/practice/soak-ceremony-outputs.json" "$T/ramout/"
+# Both /dev/shm and the outputs dir in RAM: /dev/shm wins.
+mkstat "$OPD/allram" tmpfs tmpfs; rm -rf "$OPD/state"/*; srcitem "$BKVAL"
+PATH="$OPD/allram:$PATH" opimp "$T/pa" "$T/ramout/soak-ceremony-outputs.json" "$BKREF" >"$T/shmfirst.log" 2>&1 || { echo "FAIL: import (all RAM)"; cat "$T/shmfirst.log"; exit 1; }
+case "$(bkpath)" in /dev/shm/*) ;; *) echo "FAIL: the bundler key template was not in /dev/shm though /dev/shm is RAM: $(bkpath)"; exit 1 ;; esac
+[ ! -e "$(bkpath)" ] && [ -z "$(ls -A "$T/ramout" | grep -vx 'soak-ceremony-outputs.json\|op-items.json')" ] || { echo "FAIL: a template or temp dir was left behind (all RAM)"; exit 1; }
+# /dev/shm not RAM, the outputs dir in RAM: the fallback, still removed after.
+mkstat "$OPD/noshm" ext2/ext3 tmpfs; rm -rf "$OPD/state"/*; srcitem "$BKVAL"; cp "$T/practice/soak-ceremony-outputs.json" "$T/ramout/"
+PATH="$OPD/noshm:$PATH" opimp "$T/pa" "$T/ramout/soak-ceremony-outputs.json" "$BKREF" >"$T/shmfallback.log" 2>&1 || { echo "FAIL: import (fallback)"; cat "$T/shmfallback.log"; exit 1; }
+case "$(bkpath)" in "$T/ramout"/*) ;; *) echo "FAIL: the fallback did not use the outputs dir: $(bkpath)"; exit 1 ;; esac
+[ ! -e "$(bkpath)" ] && [ -z "$(ls -A "$T/ramout" | grep -vx 'soak-ceremony-outputs.json\|op-items.json')" ] || { echo "FAIL: a template or temp dir was left behind (fallback)"; exit 1; }
 echo "soak sitting dry run ok"
 echo "ceremony dry run ok"
