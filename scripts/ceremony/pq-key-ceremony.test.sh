@@ -399,5 +399,25 @@ if opimp "$T/pa" "$S1/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then
 rm -rf "$OPD/state"/*; srcitem "$BKVAL"; f1="$(ls "$T/pb/op-import"/*.json | head -1)"; chmod u+w "$f1"; printf ' ' >> "$f1"
 if opimp "$T/pb" "$T/practice/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>&1; then echo "FAIL: a tampered medium was imported"; exit 1; fi
 [ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import created items"; exit 1; }
+# REVIEWER-C2 (pqc#32): the bundler key template goes to /dev/shm FIRST, so a crash can never
+# leave a key-bearing temp dir next to the public outputs file; the outputs file's directory is
+# only the fallback when /dev/shm is not tmpfs/ramfs. `stat -f` is stubbed per path.
+mkstat() { # <dir> <fs reported for /dev/shm> <fs reported for every other path>
+  mkdir -p "$1"
+  printf '#!/bin/sh\nif [ "$1" = -f ]; then for p; do :; done; case "$p" in /dev/shm|/dev/shm/*) echo %s ;; *) echo %s ;; esac; exit 0; fi\nexec %s "$@"\n' "$2" "$3" "$(command -v stat)" > "$1/stat"
+  chmod +x "$1/stat"
+}
+bkpath() { grep -v "/op-import/" "$OPD/state/templates.log" | cut -f3; }
+mkdir -p "$T/ramout"; cp "$T/practice/soak-ceremony-outputs.json" "$T/ramout/"
+# Both /dev/shm and the outputs dir in RAM: /dev/shm wins.
+mkstat "$OPD/allram" tmpfs tmpfs; rm -rf "$OPD/state"/*; srcitem "$BKVAL"
+PATH="$OPD/allram:$PATH" opimp "$T/pa" "$T/ramout/soak-ceremony-outputs.json" "$BKREF" >"$T/shmfirst.log" 2>&1 || { echo "FAIL: import (all RAM)"; cat "$T/shmfirst.log"; exit 1; }
+case "$(bkpath)" in /dev/shm/*) ;; *) echo "FAIL: the bundler key template was not in /dev/shm though /dev/shm is RAM: $(bkpath)"; exit 1 ;; esac
+[ ! -e "$(bkpath)" ] && [ -z "$(ls -A "$T/ramout" | grep -vx 'soak-ceremony-outputs.json\|op-items.json')" ] || { echo "FAIL: a template or temp dir was left behind (all RAM)"; exit 1; }
+# /dev/shm not RAM, the outputs dir in RAM: the fallback, still removed after.
+mkstat "$OPD/noshm" ext2/ext3 tmpfs; rm -rf "$OPD/state"/*; srcitem "$BKVAL"; cp "$T/practice/soak-ceremony-outputs.json" "$T/ramout/"
+PATH="$OPD/noshm:$PATH" opimp "$T/pa" "$T/ramout/soak-ceremony-outputs.json" "$BKREF" >"$T/shmfallback.log" 2>&1 || { echo "FAIL: import (fallback)"; cat "$T/shmfallback.log"; exit 1; }
+case "$(bkpath)" in "$T/ramout"/*) ;; *) echo "FAIL: the fallback did not use the outputs dir: $(bkpath)"; exit 1 ;; esac
+[ ! -e "$(bkpath)" ] && [ -z "$(ls -A "$T/ramout" | grep -vx 'soak-ceremony-outputs.json\|op-items.json')" ] || { echo "FAIL: a template or temp dir was left behind (fallback)"; exit 1; }
 echo "soak sitting dry run ok"
 echo "ceremony dry run ok"
