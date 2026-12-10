@@ -343,6 +343,12 @@ if opimp "$T/pa" "$T/misroute/soak-ceremony-outputs.json" "$BKREF" >/dev/null 2>
 if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" >/dev/null 2>&1; then echo "FAIL: import ran without the bundler key reference"; exit 1; fi
 if opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "op://citrate-soak-fl-practice/x/credential" >/dev/null 2>&1; then echo "FAIL: a bundler key source inside the FL vault was accepted"; exit 1; fi
 [ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import created items"; exit 1; }
+# No tmpfs/ramfs directory for the bundler key template (`stat -f` stubbed to report ext4):
+# refused before any item is created.
+mkdir -p "$OPD/nostat"; printf '#!/bin/sh\n[ "$1" = -f ] && { echo ext2/ext3; exit 0; }\nexec %s "$@"\n' "$(command -v stat)" > "$OPD/nostat/stat"; chmod +x "$OPD/nostat/stat"
+if PATH="$OPD/nostat:$PATH" opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "$BKREF" >"$T/noram.log" 2>&1; then echo "FAIL: imported with no RAM directory for the bundler key template"; exit 1; fi
+grep -q "refusing: no tmpfs/ramfs directory" "$T/noram.log" || { echo "FAIL: no-RAM refusal did not say why"; cat "$T/noram.log"; exit 1; }
+[ -z "$(ls "$OPD/state" | grep -v '^Ops$')" ] || { echo "FAIL: a refused import (no RAM dir) created items"; exit 1; }
 opimp "$T/pa" "$T/pubusb/soak-ceremony-outputs.json" "$BKREF" > "$T/opimp.log" 2>&1 || { echo "FAIL: import"; cat "$T/opimp.log"; exit 1; }
 grep -q "imported 29 items (26 into citrate-soak-practice, 3 into citrate-soak-fl-practice)" "$T/opimp.log" || { echo "FAIL: import count"; cat "$T/opimp.log"; exit 1; }
 grep -q "copied practice-soak-fl-bundler-api-key: hash match" "$T/opimp.log" || { echo "FAIL: bundler key copy not verified"; exit 1; }
