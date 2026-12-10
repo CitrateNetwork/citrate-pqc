@@ -27,9 +27,10 @@
 # refuses a template whenever stdin is not a terminal ("cannot create an item from template and
 # stdin at the same time"), so a pipe (or a stdin inherited from ssh, tee or a wrapper) fails.
 # The bundler key copy's template therefore goes through a file: mktemp in a tmpfs/ramfs
-# directory (the outputs file's directory when it is in RAM, as on the sitting's work mount,
-# else /dev/shm), never on the medium or the public USB; shredded right after the create and on
-# any exit. With no RAM directory the script refuses before anything is created.
+# directory (/dev/shm first, so a crash never leaves a key-bearing temp dir next to the public
+# outputs file; the outputs file's directory only when /dev/shm is not in RAM), never on the
+# medium or the public USB; shredded right after the create and on any exit. With no RAM
+# directory the script refuses before anything is created.
 set -euo pipefail
 USAGE="usage: soak-op-import.sh <secret medium dir> <public outputs file> <bundler API key op:// ref>"
 MED="${1:?$USAGE}"
@@ -76,10 +77,10 @@ python3 "$HERE/soak_outputs.py" check-routing "$OUTF" "$MED/op-import" \
 # is created.
 in_ram() { case "$(stat -f -c %T "$1" 2>/dev/null)" in tmpfs|ramfs) return 0 ;; esac; return 1; }
 RAMDIR=""
-for d in "$(dirname "$OUTF")" /dev/shm; do
+for d in /dev/shm "$(dirname "$OUTF")"; do
   if [ -d "$d" ] && [ -w "$d" ] && in_ram "$d"; then RAMDIR="$d"; break; fi
 done
-[ -n "$RAMDIR" ] || { echo "refusing: no tmpfs/ramfs directory for the bundler key template (the outputs file's directory or /dev/shm)" >&2; exit 1; }
+[ -n "$RAMDIR" ] || { echo "refusing: no tmpfs/ramfs directory for the bundler key template (/dev/shm or the outputs file's directory)" >&2; exit 1; }
 BKD="" BKT=""
 wipe_bkt() {
   if [ -n "$BKT" ] && [ -e "$BKT" ]; then shred -u "$BKT" 2>/dev/null || rm -f "$BKT"; fi
