@@ -9,7 +9,7 @@ repository = "https://github.com/CitrateNetwork/citrate-pqc"
 publish = false
 # Vendored test vectors, the TypeScript twin (ts/) and the chain golden test crate
 # (chain-golden/, its goldens in golden/chain/) are not part of the library.
-exclude = ["vectors/**", "ts/**", "chain-golden/**", "golden/chain/**"]
+exclude = ["vectors/**", "ts/**", "chain-golden/**", "golden/chain/**", "fips-spike/**"]
 
 [features]
 default = []
